@@ -895,7 +895,7 @@ function importujZapis(plik) {
 
 /* ---------- renderowanie ekranów ---------- */
 function hero(tytul, podtytul, img) {
-  return `<div class="hero"><img src="${img || 'img/07_ruiny_miasta.jpg'}" alt="">
+  return `<div class="hero"><img src="${(window.RADIATION_IMG||{})[img||'img/07_ruiny_miasta.jpg']||img||'img/07_ruiny_miasta.jpg'}" alt="">
     <div class="cap"><h1>${tytul}</h1><p class="muted">${podtytul}</p></div></div>`;
 }
 function topbar() {
@@ -1074,7 +1074,7 @@ function zmienBonus(nazwa, delta) {
 
 function ekranGry() {
   const p = G.postac; const loc = lokacja(G.lokacja);
-  let h = `<div class="hero"><img src="img/07_ruiny_miasta.jpg" alt="">
+  let h = `<div class="hero"><img src="${(window.RADIATION_IMG||{})['img/07_ruiny_miasta.jpg']||'img/07_ruiny_miasta.jpg'}" alt="">
     <div class="cap"><h1 style="font-size:1.5rem">${esc(loc.nazwa)}</h1>
     <p class="muted">Dzień ${G.dzien}, ${String(G.godzina).padStart(2,'0')}:00 · pogoda: ${esc(G.pogoda)} · populacja: ${loc.pop}</p></div></div>`;
   h += `<div class="panel"><p>${esc(loc.opis)}</p>
@@ -1104,7 +1104,7 @@ function ekranPodrozy() {
   const p = G.postac;
   let h = `<div class="panel"><h2>Podróż</h2>
     <p class="muted">Pieszo ${predkoscMarszu()} km/h (WYT ${p.cechy.WYT}). Koszt: 10 PE za godzinę marszu. Energia: ${p.pe}/${p.peMax} PE.</p>
-    <img class="loc" src="img/01_mapa_swiata_radiation.jpg" alt="Mapa świata Radiation">
+    <img class="loc" src="${(window.RADIATION_IMG||{})['img/01_mapa_swiata_radiation.jpg']||'img/01_mapa_swiata_radiation.jpg'}" alt="Mapa świata Radiation">
     <table><tr><th>Cel</th><th>Odległość</th><th>Czas</th><th></th></tr>`;
   for (const loc of DATA.lokacje) {
     if (loc.id === G.lokacja) continue;
@@ -1187,7 +1187,7 @@ function rozwojUmiejetnosci(nazwa, koszt) {
 function ekranWalki() {
   const p = G.postac; const s = walka.stwor; const bron = bronPostaci();
   let h = `<div class="panel"><h2>Walka — runda ${walka.runda}</h2>
-    ${s.img ? `<img class="loc" src="${s.img}" alt="${esc(s.nazwa)}">` : ''}
+    ${s.img ? `<img class="loc" src="${(window.RADIATION_IMG||{})[s.img]||s.img}" alt="${esc(s.nazwa)}">` : ''}
     <h3>${esc(s.nazwa)} <span class="muted small">(zagrożenie ${s.zagr}/10)</span></h3>
     <p>${esc(s.opis)}</p>
     <div class="stats">
