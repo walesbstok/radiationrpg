@@ -76,6 +76,36 @@ Otwórz adres gry, zarejestruj konto (email + hasło), potwierdź email, jeśli
 Supabase o to poprosi, zaloguj się i utwórz postać. Na telefonie możesz dodać
 grę do ekranu głównego (PWA — manifest i ikony są przygotowane).
 
+## Panel administratora / Mistrza Gry
+
+Administrator gry (Mistrz Gry) widzi w grze dodatkowy **Panel Mistrza Gry**:
+listę graczy (email, data rejestracji, liczba postaci), wszystkie postacie
+wszystkich graczy z podglądem karty, akcje na postaci (dodaj/odejmij gamble,
+dodaj XP z awansem poziomu, ulecz do pełna, przenieś do innego miasta, usuń
+postać) oraz ogłoszenia widoczne dla wszystkich graczy na ekranie postaci
+i na głównym ekranie gry. Zwykli gracze panelu nie widzą — dostępu pilnują
+reguły RLS i funkcja `is_admin()` w bazie, nie tylko interfejs.
+
+### Włączenie panelu (kolejność jest ważna)
+
+1. **Najpierw zarejestruj się w grze** na email administratora
+   (`l.walesiuk@gmail.com`) i potwierdź konto linkiem z emaila.
+   Konto musi istnieć, zanim baza będzie mogła oznaczyć je jako administratora.
+2. W Supabase otwórz **SQL Editor → New query**, wklej całą zawartość pliku
+   [`supabase/admin.sql`](supabase/admin.sql) i kliknij **Run**.
+   Skrypt tworzy tabelę `admins`, funkcję `is_admin()`, dodatkowe polityki RLS
+   (administrator widzi/edytuje/usuwa wszystkie postacie), tabelę `announcements`
+   z ogłoszeniami oraz funkcję `admin_list_players()` z listą graczy.
+   Jest idempotentny — można go uruchamiać wielokrotnie, np. jeszcze raz po
+   rejestracji, jeśli za pierwszym razem konto administratora nie istniało.
+3. **Wyloguj się i zaloguj ponownie** w grze — w górnym pasku i na ekranie
+   postaci pojawi się przycisk **☢ Panel Mistrza Gry**.
+
+Bez uruchomionego `admin.sql` gra działa normalnie, panel po prostu się nie
+pokazuje. Aby dodać kolejnego administratora, dopisz go w tabeli `admins`
+(np. analogicznym `insert ... select ... from auth.users where email = '...'`
+w SQL Editorze).
+
 ## Test lokalny
 
 ```bash
@@ -114,6 +144,7 @@ do serwera” zamiast błędu.
 | `manifest.webmanifest`, `sw.js`, `icons/` | PWA (instalacja, cache plików gry) |
 | `img/` | grafiki z projektu Radiation |
 | `supabase/schema.sql` | tabela `characters`, RLS, trigger limitu 3 postaci |
+| `supabase/admin.sql` | panel Mistrza Gry: `admins`, `is_admin()`, polityki admina, `announcements`, `admin_list_players()` |
 
 ## Uwagi
 

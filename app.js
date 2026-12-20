@@ -36,6 +36,9 @@ let uzytkownik = null; // zalogowany użytkownik
 let postacieKonta = []; // lista postaci konta (max 3)
 let aktywnaPostacId = null; // id wiersza characters
 let komunikatAuth = '';
+let czyAdmin = false;  // czy zalogowany użytkownik jest administratorem/MG
+let najnowszeOgloszenie = null;
+let panelMG = { gracze: [], postacie: [], ogloszenia: [], wybrana: null, komunikat: '', ladowanie: false };
 let zapisWToku = false, zapisZaplanowany = null, ostatniZapis = '';
 
 function nowyStan() {
@@ -729,11 +732,16 @@ async function inicjujSupabase() {
   uzytkownik = data.session ? data.session.user : null;
   sb.auth.onAuthStateChange(async (_event, session) => {
     uzytkownik = session ? session.user : null;
-    if (uzytkownik) { await pobierzPostacie(); if (widok === 'logowanie' || widok === 'rejestracja' || widok === 'start') widok = 'postacie'; }
-    else { postacieKonta = []; aktywnaPostacId = null; G = null; widok = 'logowanie'; }
+    if (uzytkownik) {
+      await pobierzPostacie(); await sprawdzAdmina(); await pobierzOgloszenie();
+      if (widok === 'logowanie' || widok === 'rejestracja' || widok === 'start') widok = 'postacie';
+    } else {
+      postacieKonta = []; aktywnaPostacId = null; G = null;
+      czyAdmin = false; najnowszeOgloszenie = null; widok = 'logowanie';
+    }
     render();
   });
-  if (uzytkownik) { await pobierzPostacie(); widok = 'postacie'; }
+  if (uzytkownik) { await pobierzPostacie(); await sprawdzAdmina(); await pobierzOgloszenie(); widok = 'postacie'; }
   else widok = 'logowanie';
   render();
 }
@@ -771,6 +779,8 @@ async function wyloguj() {
   await zapiszDoBazy();
   await sb.auth.signOut();
   uzytkownik = null; postacieKonta = []; aktywnaPostacId = null; G = null; walka = null;
+  czyAdmin = false; najnowszeOgloszenie = null;
+  panelMG = { gracze: [], postacie: [], ogloszenia: [], wybrana: null, komunikat: '', ladowanie: false };
   widok = 'logowanie'; render();
 }
 async function usunPostac(id, imie) {
@@ -905,6 +915,7 @@ function topbar() {
     <span class="small muted">${esc(uzytkownik.email)} · <span id="status-zapisu">${esc(ostatniZapis)}</span></span>
     <span>
       ${G && G.postac ? '<button class="small" onclick="zapiszDoBazy(true)">Zapisz</button>' : ''}
+      ${czyAdmin ? '<button class="small" onclick="otworzPanelMG()">☢ Panel Mistrza Gry</button>' : ''}
       <button class="small" onclick="widok=\'postacie\';render()">Postacie</button>
       <button class="small" onclick="wyloguj()">Wyloguj</button>
     </span></div></div>`;
@@ -951,6 +962,7 @@ function render() {
   }
   else if (widok === 'postacie') {
     html += hero('Twoje postacie', `Konto: ${esc(uzytkownik.email)} · ${postacieKonta.length}/3 postaci`, 'img/01_mapa_swiata_radiation.jpg');
+    html += ogloszenieHTML();
     if (komunikatAuth) html += `<div class="panel"><p>${esc(komunikatAuth)}</p></div>`;
     for (const w of postacieKonta) {
       const d = w.data || {}; const p = d.postac || {};
@@ -963,6 +975,7 @@ function render() {
     html += `<div class="panel">
       <button class="primary" ${postacieKonta.length >= 3 ? 'disabled' : ''} onclick="nowyKreator()">+ Nowa postać</button>
       ${postacieKonta.length >= 3 ? '<p class="small muted">Masz już 3 postacie — to maksimum na konto. Usuń jedną, aby utworzyć nową.</p>' : ''}
+      ${czyAdmin ? '<button onclick="otworzPanelMG()">☢ Panel Mistrza Gry</button>' : ''}
       </div>`;
   }
   else if (widok === 'tworzenie') html += ekranTworzenia();
@@ -972,6 +985,7 @@ function render() {
   else if (widok === 'handel') html += ekranHandlu();
   else if (widok === 'podroz') html += ekranPodrozy();
   else if (widok === 'koniec') html += ekranKonca();
+  else if (widok === 'panel-mg') html += ekranPaneluMG();
   html += '<footer>Radiation — gra fanowska na podstawie podręcznika gry. Mechanika SUZI, testy k100.</footer>';
   $app.innerHTML = html;
   window.scrollTo(0, 0);
@@ -1077,6 +1091,7 @@ function ekranGry() {
   let h = `<div class="hero"><img src="${(window.RADIATION_IMG||{})['img/07_ruiny_miasta.jpg']||'img/07_ruiny_miasta.jpg'}" alt="">
     <div class="cap"><h1 style="font-size:1.5rem">${esc(loc.nazwa)}</h1>
     <p class="muted">Dzień ${G.dzien}, ${String(G.godzina).padStart(2,'0')}:00 · pogoda: ${esc(G.pogoda)} · populacja: ${loc.pop}</p></div></div>`;
+  h += ogloszenieHTML();
   h += `<div class="panel"><p>${esc(loc.opis)}</p>
     <p class="muted"><b>${esc(p.imie)}</b> — ${esc(p.profesja)}, pakiet ${esc(p.pakiet)}${p.choroba ? ' · choroba: ' + esc(p.choroba) : ''}${p.mutacje.length ? ' · mutacje: ' + p.mutacje.map(esc).join(', ') : ''}</p>
     ${statystykiHTML()}</div>`;
@@ -1224,6 +1239,249 @@ function ekranKonca() {
     <p class="muted">Śmierć w Radiation jest nieodwołalna. Usuń postać z listy albo utwórz nową (max 3 na konto).</p>
     <button class="primary" onclick="widok='postacie';render()">Moje postacie</button>
     <button onclick="eksportujZapis()">Pobierz zapis JSON</button></div>` + dziennikHTML();
+}
+
+/* ---------- panel administratora / Mistrza Gry ---------- */
+// Wymaga supabase/admin.sql. Bez niego rpc zwraca błąd i panel się nie pokazuje,
+// a gra działa normalnie dla wszystkich graczy.
+async function sprawdzAdmina() {
+  czyAdmin = false;
+  if (!sb || !uzytkownik) return false;
+  try {
+    const { data, error } = await sb.rpc('is_admin');
+    czyAdmin = !error && data === true;
+  } catch (e) { czyAdmin = false; }
+  return czyAdmin;
+}
+async function pobierzOgloszenie() {
+  najnowszeOgloszenie = null;
+  if (!sb || !uzytkownik) return null;
+  try {
+    const { data, error } = await sb.from('announcements')
+      .select('id,title,body,created_at')
+      .order('created_at', { ascending: false })
+      .limit(1);
+    if (!error && data && data.length) najnowszeOgloszenie = data[0];
+  } catch (e) { najnowszeOgloszenie = null; }
+  return najnowszeOgloszenie;
+}
+function ogloszenieHTML() {
+  if (!najnowszeOgloszenie) return '';
+  const o = najnowszeOgloszenie;
+  return `<div class="panel ogloszenie"><h3>📣 ${esc(o.title)}</h3>
+    <p>${esc(o.body)}</p>
+    <p class="small muted">Ogłoszenie Mistrza Gry · ${esc(new Date(o.created_at).toLocaleString('pl-PL'))}</p></div>`;
+}
+async function otworzPanelMG() {
+  if (!czyAdmin) return;
+  widok = 'panel-mg';
+  panelMG.ladowanie = true; panelMG.komunikat = '';
+  render();
+  await pobierzDanePanelu();
+  panelMG.ladowanie = false;
+  render();
+}
+async function pobierzDanePanelu() {
+  const [gracze, postacie, ogloszenia] = await Promise.all([
+    sb.rpc('admin_list_players'),
+    sb.from('characters').select('id,user_id,name,data,created_at,updated_at')
+      .order('created_at', { ascending: true }),
+    sb.from('announcements').select('id,title,body,created_at')
+      .order('created_at', { ascending: false })
+  ]);
+  const bledy = [gracze.error, postacie.error, ogloszenia.error].filter(Boolean);
+  panelMG.gracze = gracze.data || [];
+  panelMG.postacie = postacie.data || [];
+  panelMG.ogloszenia = ogloszenia.data || [];
+  if (bledy.length) {
+    panelMG.komunikat = 'Błąd pobierania danych panelu: ' + bledy.map(e => e.message).join('; ') +
+      ' — czy admin.sql został uruchomiony w Supabase?';
+  }
+  if (panelMG.ogloszenia.length) najnowszeOgloszenie = panelMG.ogloszenia[0];
+}
+function emailWlasciciela(userId) {
+  const g = panelMG.gracze.find(x => x.user_id === userId);
+  return g ? g.email : '(nieznany gracz)';
+}
+function mgDziennik(data, tekst) {
+  if (!Array.isArray(data.dziennik)) data.dziennik = [];
+  data.dziennik.unshift({ dzien: data.dzien || 1, tekst: 'Mistrz Gry: ' + tekst, klasa: 'gold' });
+  data.dziennik = data.dziennik.slice(0, 120);
+}
+async function mgZapiszPostac(wiersz, opis) {
+  const { error } = await sb.from('characters')
+    .update({ name: wiersz.data.postac.imie, data: wiersz.data, updated_at: new Date().toISOString() })
+    .eq('id', wiersz.id);
+  if (error) {
+    panelMG.komunikat = 'Nie udało się zapisać: ' + error.message;
+    render(); return false;
+  }
+  if (aktywnaPostacId === wiersz.id) G = wiersz.data; // MG edytuje własną aktywną postać
+  await pobierzPostacie();
+  await pobierzDanePanelu();
+  panelMG.komunikat = opis;
+  render();
+  return true;
+}
+function mgWiersz(id) { return panelMG.postacie.find(p => p.id === id); }
+function mgLiczba(idPola) {
+  const el = document.getElementById(idPola);
+  const v = el ? parseInt(el.value, 10) : NaN;
+  return Number.isFinite(v) ? v : NaN;
+}
+async function mgGamble(id, znak) {
+  const w = mgWiersz(id); if (!w) return;
+  const kwota = mgLiczba('mg-gamble-' + id);
+  if (!kwota || kwota <= 0) { alert('Podaj dodatnią liczbę gambli.'); return; }
+  const delta = znak * kwota;
+  if (!confirm(`${delta > 0 ? 'Dodać' : 'Odjąć'} ${kwota} gambli postaci „${w.name}”?`)) return;
+  w.data.postac.gamble = Math.max(0, (w.data.postac.gamble || 0) + delta);
+  mgDziennik(w.data, `${delta > 0 ? '+' : ''}${delta} gambli (teraz ${w.data.postac.gamble}).`);
+  await mgZapiszPostac(w, `Postać „${w.name}”: gamble teraz ${w.data.postac.gamble}.`);
+}
+async function mgXP(id) {
+  const w = mgWiersz(id); if (!w) return;
+  const ile = mgLiczba('mg-xp-' + id);
+  if (!ile || ile <= 0) { alert('Podaj dodatnią liczbę XP.'); return; }
+  if (!confirm(`Dodać ${ile} XP postaci „${w.name}”?`)) return;
+  const p = w.data.postac;
+  p.xp = (p.xp || 0) + ile;
+  let poziom = 1;
+  DATA.poziomyXP.forEach((prog, i) => { if (p.xp >= prog) poziom = i + 1; });
+  if (p.xp >= 3300) poziom = 10 + Math.floor((p.xp - 3300) / 1200);
+  while ((p.poziom || 1) < poziom) {
+    p.poziom = (p.poziom || 1) + 1;
+    p.pzMax += 1; p.pz = Math.min(p.pzMax, p.pz + 1);
+    p.punktyRozwoju = (p.punktyRozwoju || 0) + 10;
+  }
+  mgDziennik(w.data, `+${ile} XP (razem ${p.xp} XP, poziom ${p.poziom}).`);
+  await mgZapiszPostac(w, `Postać „${w.name}”: +${ile} XP, razem ${p.xp} XP, poziom ${p.poziom}.`);
+}
+async function mgUlecz(id) {
+  const w = mgWiersz(id); if (!w) return;
+  const p = w.data.postac;
+  const wskrzeszenie = p.pz <= 0 ? ' Postać jest martwa — uleczenie ją wskrzesi.' : '';
+  if (!confirm(`Uleczyć postać „${w.name}” do pełna (${p.pzMax} PŻ)?${wskrzeszenie}`)) return;
+  p.pz = p.pzMax;
+  delete w.data.powodSmierci;
+  mgDziennik(w.data, `pełne uleczenie (${p.pzMax} PŻ).`);
+  await mgZapiszPostac(w, `Postać „${w.name}” uleczona do ${p.pzMax} PŻ.`);
+}
+async function mgPrzenies(id) {
+  const w = mgWiersz(id); if (!w) return;
+  const el = document.getElementById('mg-miasto-' + id);
+  const cel = el ? lokacja(el.value) : null;
+  if (!cel) { alert('Wybierz miasto docelowe.'); return; }
+  if (!confirm(`Przenieść postać „${w.name}” do: ${cel.nazwa}?`)) return;
+  w.data.lokacja = cel.id;
+  mgDziennik(w.data, `przeniesienie do: ${cel.nazwa}.`);
+  await mgZapiszPostac(w, `Postać „${w.name}” przeniesiona do: ${cel.nazwa}.`);
+}
+async function mgUsunPostac(id) {
+  const w = mgWiersz(id); if (!w) return;
+  if (!confirm(`Na pewno usunąć postać „${w.name}” gracza ${emailWlasciciela(w.user_id)}? Tej operacji nie da się cofnąć.`)) return;
+  const { error } = await sb.from('characters').delete().eq('id', id);
+  if (error) { panelMG.komunikat = 'Nie udało się usunąć postaci: ' + error.message; render(); return; }
+  if (aktywnaPostacId === id) { aktywnaPostacId = null; G = null; }
+  if (panelMG.wybrana === id) panelMG.wybrana = null;
+  await pobierzPostacie();
+  await pobierzDanePanelu();
+  panelMG.komunikat = `Postać „${w.name}” usunięta.`;
+  render();
+}
+async function mgDodajOgloszenie() {
+  const tytul = document.getElementById('mg-ogl-tytul').value.trim();
+  const tresc = document.getElementById('mg-ogl-tresc').value.trim();
+  if (!tytul || !tresc) { alert('Podaj tytuł i treść ogłoszenia.'); return; }
+  if (!confirm(`Opublikować ogłoszenie „${tytul}” dla wszystkich graczy?`)) return;
+  const { error } = await sb.from('announcements')
+    .insert({ title: tytul, body: tresc, created_by: uzytkownik.id });
+  if (error) { panelMG.komunikat = 'Nie udało się dodać ogłoszenia: ' + error.message; render(); return; }
+  await pobierzDanePanelu();
+  panelMG.komunikat = 'Ogłoszenie opublikowane — gracze zobaczą je na ekranie postaci i w grze.';
+  render();
+}
+async function mgUsunOgloszenie(id) {
+  const o = panelMG.ogloszenia.find(x => x.id === id);
+  if (!confirm(`Usunąć ogłoszenie „${o ? o.title : ''}”?`)) return;
+  const { error } = await sb.from('announcements').delete().eq('id', id);
+  if (error) { panelMG.komunikat = 'Nie udało się usunąć ogłoszenia: ' + error.message; render(); return; }
+  await pobierzDanePanelu();
+  if (!panelMG.ogloszenia.length) najnowszeOgloszenie = null;
+  panelMG.komunikat = 'Ogłoszenie usunięte.';
+  render();
+}
+function ekranPaneluMG() {
+  if (!czyAdmin) return '<div class="panel"><h2>Panel Mistrza Gry</h2><p>Brak uprawnień administratora.</p></div>';
+  let h = `<div class="panel"><h2>☢ Panel Mistrza Gry</h2>
+    <p class="muted">Gracze: ${panelMG.gracze.length} · postacie: ${panelMG.postacie.length} · ogłoszenia: ${panelMG.ogloszenia.length}</p>
+    ${panelMG.komunikat ? `<p style="color:var(--accent)">${esc(panelMG.komunikat)}</p>` : ''}
+    ${panelMG.ladowanie ? '<p class="muted">Ładowanie danych…</p>' : ''}
+    <button onclick="otworzPanelMG()">Odśwież dane</button>
+    <button onclick="widok='postacie';render()">Moje postacie</button></div>`;
+
+  h += '<div class="panel"><h3>Gracze</h3>';
+  if (!panelMG.gracze.length) h += '<p class="muted">Brak danych o graczach.</p>';
+  else {
+    h += '<table><tr><th>Email</th><th>Rejestracja</th><th>Postacie</th></tr>' +
+      panelMG.gracze.map(g => `<tr><td>${esc(g.email)}</td>
+        <td>${esc(new Date(g.created_at).toLocaleDateString('pl-PL'))}</td>
+        <td>${g.liczba_postaci}/3</td></tr>`).join('') + '</table>';
+  }
+  h += '</div>';
+
+  h += '<div class="panel"><h3>Wszystkie postacie</h3>';
+  if (!panelMG.postacie.length) h += '<p class="muted">Żaden gracz nie ma jeszcze postaci.</p>';
+  for (const w of panelMG.postacie) {
+    const d = w.data || {}; const p = d.postac || {};
+    const miasto = d.lokacja && lokacja(d.lokacja) ? lokacja(d.lokacja).nazwa : (d.lokacja || '?');
+    h += `<div class="mg-postac"><h3>${esc(w.name)} ${p.pz <= 0 ? '☠' : ''}
+      <span class="small muted">(${esc(emailWlasciciela(w.user_id))})</span></h3>
+      <p class="muted">${esc(p.profesja || '')} · pakiet ${esc(p.pakiet || '')} · poziom ${p.poziom || 1} (${p.xp || 0} XP) ·
+      ${esc(miasto)} · dzień ${d.dzien || 1} · PŻ ${p.pz}/${p.pzMax} · ${p.gamble || 0} gambli · ${p.pn || 0} PN</p>
+      <div class="mg-akcje">
+        <span><input id="mg-gamble-${w.id}" type="number" min="1" value="50" aria-label="Liczba gambli">
+          <button class="small" onclick="mgGamble('${w.id}',1)">+ gamble</button>
+          <button class="small" onclick="mgGamble('${w.id}',-1)">− gamble</button></span>
+        <span><input id="mg-xp-${w.id}" type="number" min="1" value="50" aria-label="Liczba XP">
+          <button class="small" onclick="mgXP('${w.id}')">+ XP</button></span>
+        <button class="small" onclick="mgUlecz('${w.id}')">✚ Ulecz do pełna</button>
+        <span><select id="mg-miasto-${w.id}" aria-label="Miasto docelowe">
+          ${DATA.lokacje.map(l => `<option value="${l.id}" ${d.lokacja === l.id ? 'selected' : ''}>${esc(l.nazwa)}</option>`).join('')}
+          </select>
+          <button class="small" onclick="mgPrzenies('${w.id}')">Przenieś</button></span>
+        <button class="small" onclick="panelMG.wybrana = panelMG.wybrana === '${w.id}' ? null : '${w.id}'; render()">
+          ${panelMG.wybrana === w.id ? 'Ukryj kartę' : 'Podgląd karty'}</button>
+        <button class="small danger" onclick="mgUsunPostac('${w.id}')">Usuń postać</button>
+      </div>`;
+    if (panelMG.wybrana === w.id) {
+      h += `<div class="mg-karta">
+        <p><b>Cechy:</b> ${DATA.cechy.map(c => `${c.kod} ${(p.cechy || {})[c.kod] ?? '?'}`).join(' · ')}</p>
+        <p><b>Energia:</b> ${p.pe}/${p.peMax} PE · <b>Punkty Szczęścia:</b> ${p.psz} ·
+           <b>Punkty rozwoju:</b> ${p.punktyRozwoju || 0}${p.choroba ? ' · <b>Choroba:</b> ' + esc(p.choroba) : ''}
+           ${p.mutacje && p.mutacje.length ? ' · <b>Mutacje:</b> ' + p.mutacje.map(esc).join(', ') : ''}</p>
+        <p><b>Ekwipunek:</b> ${[...new Set(p.ekwipunek || [])]
+          .map(id => { const it = przedmiot(id); const n = (p.ekwipunek || []).filter(x => x === id).length;
+            return esc(it ? it.nazwa : id) + (n > 1 ? ' ×' + n : ''); }).join(', ') || 'pusto'}</p>
+        <p><b>Aktywne zlecenia:</b> ${(d.questy || []).length}</p>
+        <details><summary>Pełny zapis postaci (JSON)</summary>
+        <pre class="json">${esc(JSON.stringify(d, null, 2))}</pre></details></div>`;
+    }
+    h += '</div>';
+  }
+  h += '</div>';
+
+  h += `<div class="panel"><h3>Ogłoszenia dla graczy</h3>
+    <label>Tytuł<input id="mg-ogl-tytul" placeholder="np. Nowa kampania w Warszawie"></label>
+    <label>Treść<textarea id="mg-ogl-tresc" rows="3" placeholder="Treść ogłoszenia widoczna dla wszystkich graczy"></textarea></label>
+    <button class="primary" onclick="mgDodajOgloszenie()">Opublikuj ogłoszenie</button>`;
+  for (const o of panelMG.ogloszenia) {
+    h += `<div class="quest"><p><b>${esc(o.title)}</b><br>${esc(o.body)}<br>
+      <span class="small muted">${esc(new Date(o.created_at).toLocaleString('pl-PL'))}</span></p>
+      <button class="small danger" onclick="mgUsunOgloszenie('${o.id}')">Usuń ogłoszenie</button></div>`;
+  }
+  h += '</div>';
+  return h;
 }
 
 /* ---------- start ---------- */

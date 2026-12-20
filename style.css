@@ -41,7 +41,7 @@ button.small{padding:7px 11px;font-size:.9rem}
 .actions button{width:100%;margin:5px 0}
 @media(min-width:640px){.actions{display:grid;grid-template-columns:1fr 1fr;gap:8px}
   .actions button{margin:0}}
-input,select{width:100%;padding:12px;border-radius:10px;border:1px solid var(--line);
+input,select,textarea{width:100%;padding:12px;border-radius:10px;border:1px solid var(--line);
   background:var(--bg2);color:var(--ink);font-size:1rem;margin:6px 0 12px}
 label{font-weight:600}
 table{width:100%;border-collapse:collapse;font-size:.93rem}
@@ -64,3 +64,13 @@ img.loc{width:100%;border-radius:var(--radius);border:1px solid var(--line);max-
 .kbd{font-family:ui-monospace,monospace;background:#0d100b;padding:1px 6px;border-radius:6px}
 footer{color:var(--muted);font-size:.85rem;margin-top:24px;text-align:center}
 </style>
+
+.ogloszenie{border-color:var(--accent);background:linear-gradient(180deg,#2b2f1c,var(--panel))}
+.mg-postac{border-top:1px solid var(--line);padding:10px 0}
+.mg-akcje{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.mg-akcje input[type=number]{width:90px;margin:0;padding:8px}
+.mg-akcje select{width:auto;margin:0;padding:8px}
+.mg-karta{background:var(--bg2);border:1px solid var(--line);border-radius:10px;padding:10px;margin-top:8px}
+pre.json{white-space:pre-wrap;word-break:break-word;font-size:.78rem;max-height:340px;overflow:auto;
+  background:#0d100b;border:1px solid var(--line);border-radius:10px;padding:10px}
+textarea{resize:vertical;font-family:inherit}
