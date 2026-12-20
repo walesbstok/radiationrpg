@@ -1,0 +1,1233 @@
+// Radiation — gra online (PWA). Front statyczny, backend Supabase (Auth + Postgres).
+// Zasady: podręcznik finalny (SUZI, k100). Dane postaci zawsze z Supabase.
+'use strict';
+const $app = document.getElementById('app');
+const SAVE_KEY = 'radiation-save-v1';
+const SAVE_VERSION = 1;
+
+/* ---------- narzędzia ---------- */
+const rnd = (min, max) => Math.floor(Math.random() * (max - min + 1)) + min;
+const k100 = () => rnd(1, 100);
+const pick = arr => arr[Math.floor(Math.random() * arr.length)];
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+function rzucKosci(wzor) { // np. "2k6+2", "1k10", "1k6-2", "3k6"
+  const m = /^(\d+)k(\d+)([+-]\d+)?$/.exec(String(wzor).trim());
+  if (!m) return 0;
+  let suma = 0; const rzuty = [];
+  for (let i = 0; i < +m[1]; i++) { const r = rnd(1, +m[2]); rzuty.push(r); suma += r; }
+  suma += m[3] ? +m[3] : 0;
+  return { suma: Math.max(0, suma), rzuty };
+}
+const przedmiot = id => DATA.przedmioty.find(p => p.id === id);
+const lokacja = id => DATA.lokacje.find(l => l.id === id);
+function odleglosc(a, b) {
+  const A = lokacja(a), B = lokacja(b);
+  return Math.max(20, Math.round(Math.hypot(A.x - B.x, A.y - B.y) * 1.15));
+}
+
+/* ---------- stan gry ---------- */
+let G = null;          // stan gry aktywnej postaci (zapisywany w Supabase)
+let widok = 'start';   // aktualny ekran (niezapisywany)
+let walka = null;      // stan walki (niezapisywany)
+let tworzenie = null;  // kreator postaci
+let sb = null;         // klient Supabase
+let uzytkownik = null; // zalogowany użytkownik
+let postacieKonta = []; // lista postaci konta (max 3)
+let aktywnaPostacId = null; // id wiersza characters
+let komunikatAuth = '';
+let zapisWToku = false, zapisZaplanowany = null, ostatniZapis = '';
+
+function nowyStan() {
+  return {
+    version: SAVE_VERSION, postac: null, lokacja: 'warszawa', dzien: 1, godzina: 8,
+    pogoda: 'pochmurno', dziennik: [], questy: [], reputacja: {},
+    statystyki: { walki: 0, zabici: 0, questy: 0, podroze: 0, szabry: 0 }
+  };
+}
+function zapisz() {
+  // Autosave do Supabase (debounce 800 ms) + kopia lokalna jako zabezpieczenie.
+  if (!G || !G.postac) return;
+  try { localStorage.setItem(SAVE_KEY, JSON.stringify(G)); } catch (e) { /* brak miejsca */ }
+  if (!sb || !uzytkownik || !aktywnaPostacId) return;
+  clearTimeout(zapisZaplanowany);
+  zapisZaplanowany = setTimeout(() => zapiszDoBazy(), 800);
+}
+async function zapiszDoBazy(reczne) {
+  if (!sb || !uzytkownik || !aktywnaPostacId || !G || !G.postac || zapisWToku) return;
+  zapisWToku = true;
+  const { error } = await sb.from('characters')
+    .update({ name: G.postac.imie, data: G, updated_at: new Date().toISOString() })
+    .eq('id', aktywnaPostacId);
+  zapisWToku = false;
+  if (error) {
+    ostatniZapis = 'Błąd zapisu: ' + error.message;
+    if (reczne) { alert('Nie udało się zapisać postaci: ' + error.message); }
+  } else {
+    ostatniZapis = 'Zapisano ' + new Date().toLocaleTimeString('pl-PL');
+    if (reczne) alert('Postać zapisana na serwerze.');
+  }
+  const el = document.getElementById('status-zapisu');
+  if (el) el.textContent = ostatniZapis;
+}
+function wczytajLokalnie() {
+  try {
+    const raw = localStorage.getItem(SAVE_KEY);
+    if (!raw) return null;
+    const s = JSON.parse(raw);
+    if (!s || s.version !== SAVE_VERSION || !s.postac) return null;
+    return s;
+  } catch (e) { return null; }
+}
+function log(tekst, klasa) {
+  G.dziennik.unshift({ dzien: G.dzien, tekst, klasa: klasa || '' });
+  G.dziennik = G.dziennik.slice(0, 120);
+}
+
+/* ---------- postać: wartości pochodne (podręcznik 7–8) ---------- */
+function umiejetnosc(nazwa) {
+  const p = G.postac;
+  const def = DATA.umiejetnosci.find(u => u.nazwa === nazwa);
+  if (!def) return 5;
+  let v = p.cechy[def.cecha] * 3 + (p.bonusy[nazwa] || 0);
+  if (def.spec && !(p.bonusy[nazwa] >= 10) && !p.pakietUm.includes(nazwa)) {
+    if (p.pochodzenie !== 'znikad') v -= 20; // nietrenowana specjalistyczna (7.3)
+  }
+  // cechy specjalne pochodzenia (wybrane efekty liczbowe)
+  if (p.pochodzenie === 'warszawa' && G.lokacja === 'warszawa' && (nazwa === 'Gadane' || nazwa === 'Handel')) v += 10;
+  if (p.pochodzenie === 'krakow' && nazwa === 'Akrobatyka') v += 10;
+  if (p.pochodzenie === 'czestochowa' && (nazwa === 'Dyskrecja' || nazwa === 'Kamuflaż')) v += 10;
+  if (p.pochodzenie === 'wroclaw' && nazwa === 'Wyostrzone Zmysły') v += 10;
+  if (p.pochodzenie === 'neotajga' && (nazwa === 'Sztuka Przetrwania' || nazwa === 'Łowiectwo')) v += 10;
+  if (p.pakiet === 'Rzeczoznawca' && nazwa === 'Handel') v += 0; // bajer działa na ceny
+  return clamp(Math.round(v), 5, 95);
+}
+function modyfikatorRan() {
+  const p = G.postac, frac = p.pz / p.pzMax;
+  if (frac <= 0.25) return -20;
+  if (frac <= 0.5) return -10;
+  return 0;
+}
+function modyfikatorPN() {
+  const pn = G.postac.pn;
+  if (pn >= 75) return -60; if (pn >= 50) return -40;
+  if (pn >= 25) return -20; if (pn >= 10) return -10;
+  return 0;
+}
+function pancerzPostaci() {
+  let best = 0;
+  for (const id of G.postac.ekwipunek) {
+    const it = przedmiot(id);
+    if (it && it.typ === 'pancerz') best = Math.max(best, it.pancerz);
+  }
+  return best;
+}
+function bronPostaci() {
+  // najlepsza broń z ekwipunku (obrażenia średnie), inaczej pięści
+  let best = { nazwa: 'Pięści', um: 'Bijatyka', obrazenia: '1k3', modBud: true, sr: 2 };
+  for (const id of G.postac.ekwipunek) {
+    const it = przedmiot(id);
+    if (it && it.typ === 'bron') {
+      const m = /^(\d+)k(\d+)/.exec(it.bron.obrazenia);
+      const sr = m ? (+m[1]) * ((+m[2] + 1) / 2) : 0;
+      if (sr > best.sr) best = { nazwa: it.nazwa, um: it.bron.um, obrazenia: it.bron.obrazenia, modBud: !!it.bron.modBud, amunicja: !!it.bron.amunicja, sr };
+    }
+  }
+  return best;
+}
+function ilosc(id) { return G.postac.ekwipunek.filter(x => x === id).length; }
+function dodajPrzedmiot(id, n) { for (let i = 0; i < (n || 1); i++) G.postac.ekwipunek.push(id); }
+function usunPrzedmiot(id, n) {
+  let doUsuniecia = n || 1;
+  G.postac.ekwipunek = G.postac.ekwipunek.filter(x => {
+    if (x === id && doUsuniecia > 0) { doUsuniecia--; return false; }
+    return true;
+  });
+}
+function reputacja(id) { return G.reputacja[id] || 0; }
+function zmienReputacje(id, delta) {
+  G.reputacja[id] = clamp(reputacja(id) + delta, -100, 100);
+}
+
+/* ---------- test k100 (podręcznik 7.5–7.7) ---------- */
+function test(nazwaUm, modyfikator, opis) {
+  const baza = umiejetnosc(nazwaUm);
+  const mod = (modyfikator || 0) + modyfikatorRan() + modyfikatorPN();
+  const cel = clamp(baza + mod, 1, 95);
+  const rzut = k100();
+  let stopien;
+  if (rzut >= 96) stopien = 'fumble';
+  else if (rzut <= Math.max(1, Math.floor(cel / 10))) stopien = 'krytyk';
+  else if (rzut <= cel) stopien = 'sukces';
+  else stopien = 'porażka';
+  const wynik = { um: nazwaUm, baza, mod, cel, rzut, stopien, margines: cel - rzut,
+    sukces: stopien === 'sukces' || stopien === 'krytyk' };
+  const etykieta = { krytyk: 'KRYTYK!', sukces: 'sukces', 'porażka': 'porażka', fumble: 'FUMBLE!' }[stopien];
+  log(`${opis || nazwaUm}: <span class="roll">k100 = ${rzut}</span> / cel ${cel}% ` +
+      `(${nazwaUm} ${baza}%${mod ? (mod > 0 ? ' +' : ' ') + mod : ''}) — <b>${etykieta}</b>`,
+      wynik.sukces ? 'good' : 'bad');
+  // rozwój przez użycie: udany test trudny zaznacza umiejętność (8.12)
+  if (wynik.sukces && (modyfikator || 0) <= -20) G.postac.zaznaczone[nazwaUm] = true;
+  return wynik;
+}
+function testCechy(kod, modyfikator, opis) {
+  const baza = G.postac.cechy[kod] * 5;
+  const cel = clamp(baza + (modyfikator || 0) + modyfikatorPN(), 1, 95);
+  const rzut = k100();
+  const sukces = rzut < 96 && rzut <= cel;
+  log(`${opis || ('Test ' + kod)}: <span class="roll">k100 = ${rzut}</span> / cel ${cel}% (${kod}×5) — <b>${rzut >= 96 ? 'FUMBLE!' : sukces ? 'sukces' : 'porażka'}</b>`,
+      sukces ? 'good' : 'bad');
+  return { rzut, cel, sukces, fumble: rzut >= 96 };
+}
+
+/* ---------- czas, pogoda, energia ---------- */
+function losujPogode() {
+  const region = lokacja(G.lokacja).region;
+  const rzut = k100();
+  for (const [prog, nazwa] of DATA.pogoda[region]) {
+    if (rzut <= prog) { G.pogoda = nazwa; return; }
+  }
+  G.pogoda = 'pochmurno';
+}
+function zuzyjPE(koszt) {
+  G.postac.pe = Math.max(0, G.postac.pe - koszt);
+  return G.postac.pe > 0;
+}
+function przesunCzas(godziny) {
+  G.godzina += godziny;
+  while (G.godzina >= 24) { G.godzina -= 24; nowyDzien(); }
+}
+function nowyDzien() {
+  G.dzien++;
+  const p = G.postac;
+  losujPogode();
+  // promieniowanie: spadek PN (9.6)
+  p.pn = Math.max(0, p.pn - 1);
+  if (p.pn >= 25 && p.pn < 50) {
+    if (!testCechy('WYT', 0, 'Choroba popromienna (dzień)').sukces) {
+      const obr = rzucKosci('1k6').suma; p.pz -= obr;
+      log(`Choroba popromienna zabiera ci ${obr} PŻ.`, 'bad');
+    }
+  } else if (p.pn >= 50 && p.pn < 75) {
+    const obr = rzucKosci('1k6').suma; p.pz -= obr;
+    log(`Ciężkie napromieniowanie: −${obr} PŻ. Wypadają ci włosy.`, 'bad');
+  } else if (p.pn >= 75) {
+    const obr = rzucKosci('2k6').suma; p.pz -= obr;
+    log(`Krytyczne napromieniowanie: −${obr} PŻ. Bez leczenia śmierć w kilka dni.`, 'bad');
+  }
+  // choroba przewlekła: leki codziennie (9.5)
+  if (p.choroba) {
+    if (ilosc('leki') > 0) { usunPrzedmiot('leki'); p.dniBezLekow = 0; }
+    else {
+      p.dniBezLekow++;
+      if (p.dniBezLekow === 3) log(`Pierwsze symptomy choroby „${p.choroba}”: −10% testów. Kup leki!`, 'bad');
+      if (p.dniBezLekow === 9) log(`Stan ostry choroby „${p.choroba}”: −25% testów!`, 'bad');
+      if (p.dniBezLekow >= 27) { p.pz = 0; log(`Choroba „${p.choroba}” w stanie krytycznym zabija cię bez leków.`, 'bad'); }
+    }
+  }
+  log(`— Dzień ${G.dzien}. Pogoda: ${G.pogoda}. —`, 'gold');
+  sprawdzSmierc('Nowy dzień cię nie oszczędził.');
+}
+function sen() {
+  const p = G.postac;
+  const koszt = ilosc('racja') > 0 ? 0 : 8;
+  if (ilosc('racja') > 0) usunPrzedmiot('racja');
+  else if (p.gamble >= koszt) p.gamble -= koszt;
+  p.pe = p.peMax;
+  p.psz = Math.min(3, 2 + (p.pochodzenie === 'lublin' ? 1 : 0));
+  // odpoczynek i jedzenie: +1 PŻ dziennie (9.4); szybka regeneracja +1
+  if (p.pz > 0 && p.pz < p.pzMax) {
+    p.pz = Math.min(p.pzMax, p.pz + 1 + (p.mutacje.includes('Szybka regeneracja') ? 1 : 0));
+  }
+  p.pn = Math.max(0, p.pn - 1); // dodatkowy spadek przy odpoczynku w czystej strefie
+  // rozwój przez użycie: max 3 umiejętności +1% (8.12)
+  const zaz = Object.keys(p.zaznaczone).slice(0, 3);
+  for (const um of zaz) {
+    p.bonusy[um] = (p.bonusy[um] || 0) + 1;
+    log(`Rozwój przez użycie: ${um} +1% (teraz ${umiejetnosc(um)}%).`, 'good');
+  }
+  p.zaznaczone = {};
+  przesunCzas(24 - G.godzina + 8);
+  log('Śpisz do rana. Energia i Punkty Szczęścia odnowione.', 'good');
+  zapisz(); render();
+}
+function dodajPN(ile, powod) {
+  const p = G.postac;
+  let przyrost = ile;
+  if (ilosc('kombinezon') > 0) przyrost = Math.ceil(przyrost / 2);
+  if (ilosc('maska') > 0) przyrost = Math.max(0, przyrost - 2);
+  if (p.mutacje.includes('Odporność na radiację')) przyrost = Math.ceil(przyrost / 2);
+  if (p.mutacje.includes('Podatność na radiację')) przyrost *= 2;
+  if (przyrost <= 0) return;
+  const przed = p.pn;
+  p.pn = clamp(p.pn + przyrost, 0, 100);
+  log(`Napromieniowanie +${przyrost} PN (${powod}). Razem: ${p.pn} PN.`, p.pn >= 25 ? 'bad' : '');
+  for (const prog of [25, 50, 75]) {
+    if (przed < prog && p.pn >= prog) {
+      const bonus = p.pakiet === 'Chemik' ? 20 : 0;
+      if (!testCechy('WYT', bonus, `Mutacja od radiacji (próg ${prog} PN)`).sukces) losowaMutacja();
+    }
+  }
+  if (p.pn >= 100 && p.pakiet !== 'Chemik') { p.pz = 0; sprawdzSmierc('Śmiertelna dawka promieniowania.'); }
+}
+function losowaMutacja() {
+  const pozytywne = ['Gruba skóra','Noktowizja','Odporność na radiację','Szybka regeneracja',
+    'Wyostrzony węch','Silne mięśnie','Refleks mutanta','Odporność na trucizny','Psioniczny potencjał','Długowieczność'];
+  const negatywne = ['Widoczna deformacja','Kruche kości','Światłowstręt','Słaby układ odpornościowy',
+    'Niestabilny metabolizm','Drżenie rąk','Zaburzenia snu','Podatność na radiację','Głos mutanta','Ból fantomowy'];
+  const m = k100() % 2 === 0 ? pick(pozytywne) : pick(negatywne);
+  if (!G.postac.mutacje.includes(m)) {
+    G.postac.mutacje.push(m);
+    if (m === 'Silne mięśnie') G.postac.cechy.BUD += 2;
+    if (m === 'Refleks mutanta') G.postac.cechy.ZRE += 1;
+    log(`Mutacja! Twoje ciało się zmienia: <b>${m}</b>.`, 'gold');
+  }
+}
+function sprawdzSmierc(powod) {
+  if (G.postac && G.postac.pz <= 0 && widok !== 'koniec') {
+    G.postac.pz = 0;
+    G.powodSmierci = powod || 'Pustkowia okazały się silniejsze.';
+    widok = 'koniec'; walka = null;
+    zapisz();
+  }
+}
+function dodajXP(ile, powod) {
+  const p = G.postac;
+  p.xp += ile;
+  log(`+${ile} XP (${powod}). Razem: ${p.xp} XP.`, 'gold');
+  let poziom = 1;
+  DATA.poziomyXP.forEach((prog, i) => { if (p.xp >= prog) poziom = i + 1; });
+  if (p.xp >= 3300) poziom = 10 + Math.floor((p.xp - 3300) / 1200);
+  while (p.poziom < poziom) {
+    p.poziom++;
+    p.pzMax += 1; p.pz = Math.min(p.pzMax, p.pz + 1);
+    p.punktyRozwoju += 10;
+    log(`<b>Poziom ${p.poziom}!</b> +1 PŻ maks., +10 punktów rozwoju (ekran postaci).`, 'gold');
+  }
+}
+
+/* ---------- akcje w świecie ---------- */
+function predkoscMarszu() {
+  const wyt = G.postac.cechy.WYT;
+  return wyt < 8 ? 4 : wyt > 12 ? 6 : 5; // km/h (11.1)
+}
+function podroz(celId) {
+  const km = odleglosc(G.lokacja, celId);
+  const godziny = Math.max(2, Math.round(km / predkoscMarszu()));
+  const pe = godziny * 10;
+  if (G.postac.pe < pe && G.postac.pe < 40) {
+    log('Jesteś zbyt wyczerpany na tak długą drogę. Prześpij się najpierw.', 'bad'); render(); return;
+  }
+  zuzyjPE(pe);
+  G.statystyki.podroze++;
+  log(`Wyruszasz do: <b>${lokacja(celId).nazwa}</b> (${km} km, ok. ${godziny} h marszu, −${pe} PE).`);
+  // test Znajomości Tras: bezpieczna droga
+  const t = test('Znajomość Tras', 0, 'Znajomość tras');
+  const szansaZdarzenia = t.krytyk || t.stopien === 'krytyk' ? 5 : t.sukces ? 20 : t.stopien === 'fumble' ? 70 : 40;
+  przesunCzas(godziny);
+  if (G.postac.pz <= 0) { render(); return; }
+  // skażenie po drodze wg celu
+  if (lokacja(celId).skazenie >= 2 && k100() <= 50) dodajPN(rnd(2, 6), 'skażone ruiny po drodze');
+  else if (k100() <= 20) dodajPN(rnd(1, 3), 'opad po drodze');
+  G.lokacja = celId;
+  losujPogode();
+  if (k100() <= szansaZdarzenia) {
+    zdarzenieLosowe(true);
+    if (walka) { zapisz(); render(); return; }
+  } else {
+    log(`Docierasz do celu. ${lokacja(celId).nazwa}. Pogoda: ${G.pogoda}.`, 'good');
+    dodajXP(5, 'podróż');
+  }
+  zapisz(); render();
+}
+function zdarzenieLosowe(wDrodze) {
+  const rzut = k100();
+  if (rzut <= 45) { // walka
+    const stwory = DATA.stwory.filter(s => s.zagr <= 2 + G.postac.poziom);
+    const s = pick(stwory.length ? stwory : DATA.stwory.slice(0, 8));
+    log(wDrodze ? `Zasadzka na trasie! Atakuje cię: <b>${s.nazwa}</b>.` : `Z ruin wyłania się: <b>${s.nazwa}</b>!`, 'bad');
+    rozpocznijWalke(s);
+  } else if (rzut <= 65) { // znalezisko
+    const lupy = ['racja','bandaz','amunicja','zlom','towar','woda','leki'];
+    const id = pick(lupy); const n = id === 'amunicja' ? rnd(3, 10) : rnd(1, 2);
+    dodajPrzedmiot(id, n);
+    log(`Znajdujesz przy drodze: ${przedmiot(id).nazwa} ×${n}.`, 'good');
+  } else if (rzut <= 80) { // wędrowiec / plotka
+    const t = test('Gadane', 0, 'Rozmowa z wędrowcem');
+    if (t.sukces) { dodajXP(10, 'plotki i wieści'); log('Wędrowiec dzieli się wieściami o szlakach i cenach. Przyda się.', 'good'); }
+    else log('Wędrowiec mija cię bez słowa, z ręką na broni.');
+  } else if (rzut <= 90) { // skażenie / anomalia
+    dodajPN(rnd(3, 8), 'anomalia / opad');
+    log('Powietrze smakuje metalem. Licznik Geigera szaleje.', 'bad');
+  } else { // handlarz
+    const cena = rnd(20, 60);
+    if (G.postac.gamble >= cena && k100() <= 70) {
+      G.postac.gamble -= cena;
+      const id = pick(['stimpack','antyrad','zestaw_pp','artefakt']);
+      dodajPrzedmiot(id);
+      log(`Wędrowny handlarz sprzedaje ci: ${przedmiot(id).nazwa} za ${cena} gambli.`, 'good');
+    } else log('Wędrowny handlarz nie ma nic, na co cię stać — albo nic, czego potrzebujesz.');
+  }
+}
+function eksploracja() {
+  if (G.postac.pe < 60) { log('Za mało energii na szaber (trzeba 60 PE). Prześpij się.', 'bad'); render(); return; }
+  zuzyjPE(60); przesunCzas(4); G.statystyki.szabry++;
+  const t = test('Wyostrzone Zmysły', lokacja(G.lokacja).bezpieczenstwo >= 4 ? -20 : 0, 'Szaber w ruinach');
+  if (t.stopien === 'fumble') {
+    log('Strop zawala się pod tobą!', 'bad');
+    const obr = Math.max(0, rzucKosci('1k6').suma - pancerzPostaci());
+    G.postac.pz -= obr; log(`Obrażenia: ${obr} PŻ.`, 'bad');
+    sprawdzSmierc('Zasypany w ruinach.');
+  } else if (t.sukces) {
+    const wartosc = t.stopien === 'krytyk' ? rnd(80, 200) : rnd(20, 90);
+    const pula = ['zlom','towar','amunicja','bandaz','racja','leki','artefakt','latarka','lina'];
+    let zostalo = wartosc; const znalezione = [];
+    while (zostalo > 15) {
+      const id = pick(pula); const it = przedmiot(id);
+      if (it.cena > zostalo + 30) break;
+      dodajPrzedmiot(id); znalezione.push(it.nazwa); zostalo -= it.cena;
+    }
+    const gamble = rnd(0, 30); G.postac.gamble += gamble;
+    log(`Szaber udany! Znajdujesz: ${znalezione.join(', ') || 'drobiazgi'}${gamble ? ` oraz ${gamble} gambli` : ''}.`, 'good');
+    dodajXP(t.stopien === 'krytyk' ? 25 : 12, 'szaber');
+    if (lokacja(G.lokacja).skazenie >= 1 && k100() <= 40) dodajPN(rnd(1, 5), 'skażone ruiny');
+    if (k100() <= 25) zdarzenieLosowe(false);
+  } else {
+    log('Ruiny są już dawno wyczyszczone. Tylko kurz, kości i cisza.');
+    if (k100() <= 30) zdarzenieLosowe(false);
+  }
+  zapisz(); render();
+}
+function praca() {
+  if (G.postac.pe < 60) { log('Za mało energii na pracę (trzeba 60 PE).', 'bad'); render(); return; }
+  zuzyjPE(60); przesunCzas(4);
+  const t = test(pick(['Kondycja','Rękodzieło','Logistyka','Sztuka Przetrwania']), 0, 'Prosta praca');
+  const zarobek = t.stopien === 'krytyk' ? rnd(40, 60) : t.sukces ? rnd(15, 30) : rnd(0, 8);
+  G.postac.gamble += zarobek;
+  log(`Pracujesz 4 godziny (polowanie, drewno, ruiny, usługi). Zarobek: ${zarobek} gambli.`, zarobek ? 'good' : '');
+  dodajXP(10, 'praca');
+  zapisz(); render();
+}
+function plotki() {
+  if (G.postac.pe < 20) { log('Za mało energii (trzeba 20 PE).', 'bad'); render(); return; }
+  zuzyjPE(20); przesunCzas(1);
+  if (k100() <= 25) { // 25% szans na trop (11.5)
+    const cel = pick(DATA.lokacje.filter(l => l.id !== G.lokacja));
+    G.questy.push({ typ: 'trop', cel: cel.id, nagroda: rnd(30, 60), xp: rnd(30, 60),
+      opis: `Trop ze speluny: w okolicach ${cel.nazwa} ktoś zostawił schowek. Dotrzyj tam i przeszukaj okolicę (akcja „Szaber” na miejscu).` });
+    log(`Plotka okazuje się tropem! Nowe zadanie: schowek koło ${cel.nazwa}.`, 'gold');
+  } else {
+    log('W spelunie tylko dym, bimber i opowieści, które słyszałeś już sto razy.');
+  }
+  zapisz(); render();
+}
+/* questy */
+const QUESTY_SZABLONY = [
+  { typ:'dostawa', um:'Znajomość Tras', opis:(c)=>`Dostarcz paczkę leków do: ${c}. Karawaniarze płacą po dotarciu.`, nagroda:[60,120], xp:[30,60] },
+  { typ:'eskorta', um:'Wyostrzone Zmysły', opis:(c)=>`Eskortuj kupca do: ${c}. Droga jest niebezpieczna.`, nagroda:[80,150], xp:[40,80] },
+  { typ:'polowanie', um:'Łowiectwo', opis:(c)=>`W okolicach ${c} bestia porywa bydło. Zabij ją albo przepędź.`, nagroda:[70,140], xp:[40,80], walka:true },
+  { typ:'negocjacje', um:'Gadane', opis:(c)=>`Władze ${c} potrzebują mediatora w sporze o wodę.`, nagroda:[50,110], xp:[30,60] },
+  { typ:'naprawa', um:'Technika', opis:(c)=>`W ${c} padł generator. Napraw go, zanim zamarzną rury.`, nagroda:[60,130], xp:[30,60] },
+  { typ:'leczenie', um:'Pierwsza Pomoc', opis:(c)=>`W ${c} ranni po napadzie czekają na medyka.`, nagroda:[50,100], xp:[30,60] }
+];
+function przyjmijQuest() {
+  const szablon = pick(QUESTY_SZABLONY);
+  const cel = pick(DATA.lokacje.filter(l => l.id !== G.lokacja));
+  G.questy.push({ typ: szablon.typ, um: szablon.um, cel: cel.id, walka: !!szablon.walka,
+    nagroda: rnd(szablon.nagroda[0], szablon.nagroda[1]), xp: rnd(szablon.xp[0], szablon.xp[1]),
+    opis: szablon.opis(cel.nazwa) });
+  log(`Przyjmujesz zlecenie: ${G.questy[G.questy.length-1].opis}`, 'gold');
+  zapisz(); render();
+}
+function wykonajQuest(i) {
+  const q = G.questy[i];
+  if (!q) return;
+  if (q.typ === 'trop') { // trop realizuje szaber na miejscu — tu tylko po dotarciu
+    if (G.lokacja !== q.cel) { log('Musisz najpierw dotrzeć na miejsce tropu.'); render(); return; }
+    const t = test('Wyostrzone Zmysły', -20, 'Poszukiwania schowka');
+    if (t.sukces) {
+      G.postac.gamble += q.nagroda; dodajXP(q.xp, 'trop ze speluny');
+      dodajPrzedmiot(pick(['artefakt','stimpack','antyrad']));
+      log(`Schowek znaleziony! +${q.nagroda} gambli i cenny przedmiot.`, 'good');
+      G.questy.splice(i, 1); G.statystyki.questy++; zmienReputacje(G.lokacja, 5);
+    } else if (t.stopien === 'fumble') {
+      log('Schowek był pułapką!', 'bad'); G.questy.splice(i, 1); zdarzenieLosowe(false);
+    } else log('Nic tu nie ma… może spróbuj jeszcze raz (kolejne poszukiwania).');
+    zapisz(); render(); return;
+  }
+  if (G.lokacja !== q.cel) { log(`Zlecenie wymaga dotarcia do: ${lokacja(q.cel).nazwa}.`); render(); return; }
+  if (G.postac.pe < 20) { log('Za mało energii (trzeba 20 PE).'); render(); return; }
+  zuzyjPE(20); przesunCzas(2);
+  if (q.walka) {
+    const stwory = DATA.stwory.filter(s => s.zagr >= 3 && s.zagr <= 3 + G.postac.poziom);
+    log('Bestia wychodzi z ruin prosto na ciebie!', 'bad');
+    rozpocznijWalke(pick(stwory), q);
+    zapisz(); render(); return;
+  }
+  const t = test(q.um, 0, 'Zlecenie: ' + q.typ);
+  if (t.sukces) {
+    const bonus = t.stopien === 'krytyk' ? Math.round(q.nagroda * 0.5) : 0;
+    G.postac.gamble += q.nagroda + bonus;
+    dodajXP(q.xp, 'zlecenie');
+    zmienReputacje(G.lokacja, t.stopien === 'krytyk' ? 10 : 5);
+    log(`Zlecenie wykonane! Zapłata: ${q.nagroda + bonus} gambli. Reputacja w mieście rośnie.`, 'good');
+    G.questy.splice(i, 1); G.statystyki.questy++;
+  } else if (t.stopien === 'fumble') {
+    zmienReputacje(G.lokacja, -10);
+    log('Katastrofa. Zleceniodawca zrywa umowę, a miasto zapamięta twoją porażkę.', 'bad');
+    G.questy.splice(i, 1);
+  } else {
+    log('Nie udało się tym razem. Możesz spróbować ponownie.');
+  }
+  zapisz(); render();
+}
+/* handel */
+function cenaKupna(it) {
+  let cena = it.cena;
+  const rep = reputacja(G.lokacja);
+  if (rep >= 51) cena *= 0.8; else if (rep >= 21) cena *= 0.9;
+  else if (rep <= -51) cena *= 1.5; else if (rep <= -21) cena *= 1.2;
+  if (G.postac.pakiet === 'Rzeczoznawca') cena *= 0.9; // bajer Skąpiec
+  return Math.max(1, Math.round(cena));
+}
+function kup(id) {
+  const it = przedmiot(id); const cena = cenaKupna(it);
+  if (G.postac.gamble < cena) { log('Nie stać cię na to.', 'bad'); render(); return; }
+  G.postac.gamble -= cena; dodajPrzedmiot(id);
+  log(`Kupujesz: ${it.nazwa} za ${cena} gambli.`);
+  zapisz(); render();
+}
+function sprzedaj(id) {
+  const it = przedmiot(id);
+  // towar handlowy: cena zależy od miasta (losowy mnożnik per lokacja i dzień)
+  let cena = Math.round(it.cena * 0.5);
+  if (it.typ === 'towar') {
+    const seed = (G.dzien * 31 + G.lokacja.length * 17 + id.length * 7) % 100;
+    cena = Math.round(it.cena * (0.7 + seed / 100)); // 0.7–1.69 ceny bazowej
+  }
+  const t = test('Handel', 0, 'Targowanie się');
+  if (t.stopien === 'krytyk') cena = Math.round(cena * 1.2);
+  else if (t.margines >= 20) cena = Math.round(cena * 1.1);
+  else if (!t.sukces) cena = Math.round(cena * 0.85);
+  usunPrzedmiot(id); G.postac.gamble += cena;
+  log(`Sprzedajesz: ${it.nazwa} za ${cena} gambli.`, 'good');
+  zapisz(); render();
+}
+function uzyjPrzedmiotu(id) {
+  const it = przedmiot(id); const p = G.postac;
+  if (!it || ilosc(id) === 0) return;
+  if (it.typ === 'leczenie') {
+    const t = test('Pierwsza Pomoc', 0, 'Opatrywanie ran');
+    usunPrzedmiot(id);
+    if (t.sukces) {
+      const lecz = rzucKosci(it.leczenie).suma * (t.stopien === 'krytyk' ? 2 : 1);
+      p.pz = Math.min(p.pzMax, p.pz + lecz);
+      log(`${it.nazwa}: +${lecz} PŻ (teraz ${p.pz}/${p.pzMax}).`, 'good');
+    } else log(`${it.nazwa} zmarnowany — ręce ci drżą, opatrunek spada w błoto.`, 'bad');
+  } else if (it.typ === 'antyrad') {
+    usunPrzedmiot(id);
+    p.pn = Math.max(0, p.pn - 10);
+    log(`Antyrad działa. Napromieniowanie: ${p.pn} PN.`, 'good');
+  } else if (it.typ === 'jedzenie') {
+    usunPrzedmiot(id);
+    p.pe = Math.min(p.peMax, p.pe + 20);
+    log(`${it.nazwa}: +20 PE.`, 'good');
+  } else if (it.typ === 'leki') {
+    log('Leki na chorobę zażywasz automatycznie każdego dnia, jeśli je masz.');
+  } else {
+    log(`${it.nazwa}: ${it.opis}`);
+  }
+  zapisz(); render();
+}
+function leczenieWMiescie() {
+  const p = G.postac; const koszt = 30; // dzień w klinice (11.4)
+  if (p.pz >= p.pzMax) { log('Jesteś zdrowy jak na standardy pustkowi.'); render(); return; }
+  if (p.gamble < koszt) { log(`Klinika kosztuje ${koszt} gambli za dzień. Nie stać cię.`, 'bad'); render(); return; }
+  p.gamble -= koszt;
+  const t = test('Leczenie', 20, 'Opieka w klinice');
+  const lecz = t.sukces ? rzucKosci('2k6').suma : rzucKosci('1k6').suma;
+  p.pz = Math.min(p.pzMax, p.pz + lecz);
+  przesunCzas(8);
+  log(`Dzień w klinice: +${lecz} PŻ (teraz ${p.pz}/${p.pzMax}).`, 'good');
+  zapisz(); render();
+}
+
+/* ---------- walka turowa (podręcznik rozdz. 9) ---------- */
+function rozpocznijWalke(stwor, quest) {
+  const p = G.postac;
+  const inicjatywaGracza = p.cechy.ZRE + p.cechy.PER + rnd(1, 10) + (p.pakiet === 'Asasyn' ? 5 : 0);
+  const inicjatywaWroga = 18 + stwor.zagr * 2 + rnd(1, 10);
+  walka = { stwor: { ...stwor, pz: stwor.pz, pzMax: stwor.pz }, runda: 1,
+    inicjatywaGracza, inicjatywaWroga, quest: quest || null,
+    sukinkotUzyty: false, magazynekUzyty: false, celowanie: false };
+  G.statystyki.walki++;
+  zuzyjPE(10);
+  log(`Walka! Inicjatywa: ty ${inicjatywaGracza} vs ${stwor.nazwa} ${inicjatywaWroga}. ` +
+      (inicjatywaGracza >= inicjatywaWroga ? 'Działasz pierwszy.' : 'Wróg działa pierwszy!'), 'gold');
+  widok = 'walka';
+  if (inicjatywaWroga > inicjatywaGracza) atakWroga();
+}
+function atakGracza() {
+  if (!walka) return;
+  const p = G.postac; const bron = bronPostaci();
+  if (bron.amunicja && ilosc('amunicja') === 0) {
+    log('Klik. Pusty magazynek!', 'bad');
+    if (p.pakiet === 'Militarysta' && !walka.magazynekUzyty) {
+      walka.magazynekUzyty = true;
+      log('Bajer Pełny Magazynek: masz jeszcze jeden nabój!', 'gold');
+    } else { log('Przełączasz się na pięści.'); }
+  }
+  const uzywaAmunicji = bron.amunicja && ilosc('amunicja') > 0;
+  if (uzywaAmunicji) usunPrzedmiot('amunicja');
+  const bronEfekt = (bron.amunicja && !uzywaAmunicji && !(p.pakiet === 'Militarysta' && walka.magazynekUzyty))
+    ? { nazwa: 'Pięści', um: 'Bijatyka', obrazenia: '1k3', modBud: true } : bron;
+  let mod = walka.celowanie ? 10 : 0; walka.celowanie = false;
+  if (walka.runda === 1 && walka.inicjatywaGracza > walka.inicjatywaWroga + 10) mod += 20; // zaskoczenie
+  const t = test(bronEfekt.um, mod, `Atak (${bronEfekt.nazwa})`);
+  if (t.stopien === 'fumble') {
+    log(pick(['Broń się zacina!', 'Upuszczasz broń w błoto!', 'Potykasz się i tracisz równowagę!']), 'bad');
+  } else if (t.sukces) {
+    let obr = rzucKosci(bronEfekt.obrazenia).suma;
+    if (bronEfekt.modBud) obr += clamp(Math.floor((p.cechy.BUD - 10) / 2), -3, 3);
+    if (t.stopien === 'krytyk') { obr *= 2; log('Krytyczne trafienie — obrażenia ×2!', 'gold'); }
+    obr = Math.max(0, obr - walka.stwor.pancerz);
+    walka.stwor.pz -= obr;
+    log(`Trafiasz: ${obr} obrażeń po pancerzu. ${walka.stwor.nazwa}: ${Math.max(0, walka.stwor.pz)}/${walka.stwor.pzMax} PŻ.`, 'good');
+  } else {
+    log('Chybiasz. Wróg umyka ciosowi.');
+    if (p.pakiet === 'Snajper' && bronEfekt.um === 'Lekkie Giwery' && !walka.tenJedenRaz) {
+      walka.tenJedenRaz = true;
+      const obr = Math.max(0, rzucKosci(bronEfekt.obrazenia).suma - walka.stwor.pancerz);
+      walka.stwor.pz -= obr;
+      log(`Bajer Ten Jeden Raz… — strzał jednak trafia: ${obr} obrażeń!`, 'gold');
+    }
+  }
+  poTurzeGracza();
+}
+function celuj() {
+  if (!walka) return;
+  walka.celowanie = true;
+  log('Celujesz (+10% do następnego ataku).');
+  atakWroga(); poRundzie();
+}
+function uzyjWLeczeniuWalka() {
+  const id = ['stimpack','zestaw_pp','bandaz'].find(x => ilosc(x) > 0);
+  if (!id) { log('Nie masz przedmiotów leczniczych!', 'bad'); render(); return; }
+  const it = przedmiot(id); usunPrzedmiot(id);
+  const lecz = rzucKosci(it.leczenie).suma;
+  G.postac.pz = Math.min(G.postac.pzMax, G.postac.pz + lecz);
+  log(`${it.nazwa}: +${lecz} PŻ (teraz ${G.postac.pz}/${G.postac.pzMax}).`, 'good');
+  atakWroga(); poRundzie();
+}
+function ucieczka() {
+  if (!walka) return;
+  const t = test('Kondycja', walka.stwor.zagr >= 7 ? -20 : 0, 'Ucieczka');
+  if (t.sukces) {
+    log('Urywasz się i znikasz w ruinach. Żyjesz — a to już zwycięstwo.', 'good');
+    walka = null; widok = 'gra'; przesunCzas(1);
+  } else {
+    log('Nie udało się uciec!', 'bad');
+    atakWroga(); poRundzie();
+  }
+  zapisz(); render();
+}
+function atakWroga() {
+  if (!walka || walka.stwor.pz <= 0 || G.postac.pz <= 0) return;
+  const p = G.postac; const s = walka.stwor;
+  const rzut = k100();
+  const cel = clamp(s.atak + modyfikatorPN() * 0, 1, 95);
+  if (rzut >= 96) { log(`${s.nazwa} potyka się i chybia katastrofalnie!`, 'good'); return; }
+  if (rzut <= cel) {
+    // unik gracza: ZRE×5% (9.2) — tylko ataki wręcz stworów
+    const unik = testCechy('ZRE', 0, 'Unik');
+    if (unik.sukces) { log(`Unikasz ataku: ${s.nazwa} tnie powietrze.`, 'good'); return; }
+    let obr = rzucKosci(s.obrazenia).suma;
+    if (rzut <= Math.max(1, Math.floor(cel / 10))) { obr *= 2; log('Krytyczne trafienie wroga!', 'bad'); }
+    obr = Math.max(0, obr - pancerzPostaci());
+    p.pz -= obr;
+    log(`${s.nazwa} trafia cię za ${obr} obrażeń po pancerzu. Twoje PŻ: ${Math.max(0, p.pz)}/${p.pzMax}.`, 'bad');
+    if (p.pakiet === 'Silnoręki' && !walka.sukinkotUzyty && p.pz > 0 && p.pz <= p.pzMax / 3) {
+      walka.sukinkotUzyty = true; p.pz = Math.min(p.pzMax, p.pz + 5);
+      log('Bajer Sukinkot: +5 PŻ. Jeszcze nie umierasz!', 'gold');
+    }
+    if (p.pz <= 0) {
+      if (p.psz > 0) {
+        p.psz--; p.pz = 1;
+        log('Punkt Szczęścia ratuje ci życie! Stabilizujesz się na 1 PŻ i wycofujesz.', 'gold');
+        walka = null; widok = 'gra';
+      } else {
+        sprawdzSmierc(`Zabity przez: ${s.nazwa} koło ${lokacja(G.lokacja).nazwa}.`);
+      }
+    }
+  } else {
+    log(`${s.nazwa} atakuje i chybia (k100 = ${rzut} / ${cel}%).`);
+  }
+}
+function poTurzeGracza() {
+  if (!walka) { zapisz(); render(); return; }
+  if (walka.stwor.pz <= 0) { wygranaWalka(); return; }
+  atakWroga();
+  poRundzie();
+}
+function poRundzie() {
+  if (!walka) { zapisz(); render(); return; }
+  walka.runda++;
+  zapisz(); render();
+}
+function wygranaWalka() {
+  const s = walka.stwor; const quest = walka.quest;
+  G.statystyki.zabici++;
+  const xp = 10 + s.zagr * 10;
+  log(`<b>${s.nazwa} pada martwy.</b>`, 'good');
+  dodajXP(xp, 'walka: ' + s.nazwa);
+  // łupy
+  const gamble = rnd(0, s.zagr * 15);
+  if (gamble) { G.postac.gamble += gamble; log(`Łupy: ${gamble} gambli.`, 'good'); }
+  if (k100() <= 40) {
+    const id = pick(['amunicja','bandaz','racja','zlom','leki','towar']);
+    const n = id === 'amunicja' ? rnd(2, 8) : 1;
+    dodajPrzedmiot(id, n);
+    log(`Znajdujesz przy zwłokach: ${przedmiot(id).nazwa} ×${n}.`, 'good');
+  }
+  if (quest) {
+    const i = G.questy.indexOf(quest);
+    if (i >= 0) G.questy.splice(i, 1);
+    G.postac.gamble += quest.nagroda;
+    dodajXP(quest.xp, 'zlecenie: polowanie');
+    zmienReputacje(G.lokacja, 10);
+    G.statystyki.questy++;
+    log(`Zlecenie wykonane! Zapłata: ${quest.nagroda} gambli.`, 'gold');
+  }
+  // zakażenie z ran po walce z mutantami (9.5)
+  if (G.postac.pz < G.postac.pzMax && k100() <= 15) {
+    if (!testCechy('WYT', 0, 'Odporność na zakażenie').sukces) {
+      dodajPN(rnd(2, 5), 'skażone rany');
+      log('Rany pieką i cuchną. Coś się w nich zalęgło…', 'bad');
+    }
+  }
+  walka = null; widok = 'gra';
+  zapisz(); render();
+}
+
+/* ---------- Supabase: połączenie i konto ---------- */
+function serwerSkonfigurowany() {
+  const c = window.RADIATION_CONFIG || {};
+  return !!(c.SUPABASE_URL && c.SUPABASE_ANON_KEY &&
+    !String(c.SUPABASE_URL).includes('TWOJ-PROJEKT') &&
+    !String(c.SUPABASE_ANON_KEY).includes('WKLEJ'));
+}
+async function inicjujSupabase() {
+  if (!serwerSkonfigurowany()) { widok = 'brak-serwera'; render(); return; }
+  try {
+    const mod = await import('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm');
+    sb = mod.createClient(window.RADIATION_CONFIG.SUPABASE_URL, window.RADIATION_CONFIG.SUPABASE_ANON_KEY);
+  } catch (e) {
+    komunikatAuth = 'Nie udało się połączyć z serwerem gry. Sprawdź internet i odśwież stronę.';
+    widok = 'logowanie'; render(); return;
+  }
+  const { data } = await sb.auth.getSession();
+  uzytkownik = data.session ? data.session.user : null;
+  sb.auth.onAuthStateChange(async (_event, session) => {
+    uzytkownik = session ? session.user : null;
+    if (uzytkownik) { await pobierzPostacie(); if (widok === 'logowanie' || widok === 'rejestracja' || widok === 'start') widok = 'postacie'; }
+    else { postacieKonta = []; aktywnaPostacId = null; G = null; widok = 'logowanie'; }
+    render();
+  });
+  if (uzytkownik) { await pobierzPostacie(); widok = 'postacie'; }
+  else widok = 'logowanie';
+  render();
+}
+async function pobierzPostacie() {
+  const { data, error } = await sb.from('characters')
+    .select('id,name,data,created_at,updated_at')
+    .order('created_at', { ascending: true });
+  if (error) { komunikatAuth = 'Błąd pobierania postaci: ' + error.message; postacieKonta = []; return; }
+  postacieKonta = data || [];
+}
+async function zaloguj(email, haslo) {
+  komunikatAuth = 'Logowanie…'; render();
+  const { error } = await sb.auth.signInWithPassword({ email, password: haslo });
+  if (error) {
+    komunikatAuth = /confirm/i.test(error.message)
+      ? 'Konto nie jest jeszcze potwierdzone. Kliknij link w emailu, który wysłaliśmy przy rejestracji.'
+      : 'Błąd logowania: ' + error.message;
+    render();
+  }
+}
+async function zarejestruj(email, haslo) {
+  komunikatAuth = 'Zakładanie konta…'; render();
+  const { data, error } = await sb.auth.signUp({
+    email, password: haslo,
+    options: { emailRedirectTo: window.location.href.split('#')[0] }
+  });
+  if (error) { komunikatAuth = 'Błąd rejestracji: ' + error.message; render(); return; }
+  if (data.session) { komunikatAuth = ''; /* onAuthStateChange przełączy widok */ }
+  else {
+    komunikatAuth = 'Konto założone! Wysłaliśmy email z linkiem potwierdzającym — kliknij go, a potem zaloguj się.';
+    widok = 'logowanie'; render();
+  }
+}
+async function wyloguj() {
+  await zapiszDoBazy();
+  await sb.auth.signOut();
+  uzytkownik = null; postacieKonta = []; aktywnaPostacId = null; G = null; walka = null;
+  widok = 'logowanie'; render();
+}
+async function usunPostac(id, imie) {
+  if (!confirm(`Na pewno usunąć postać „${imie}”? Tej operacji nie da się cofnąć.`)) return;
+  const { error } = await sb.from('characters').delete().eq('id', id);
+  if (error) { alert('Nie udało się usunąć postaci: ' + error.message); return; }
+  if (aktywnaPostacId === id) { aktywnaPostacId = null; G = null; }
+  await pobierzPostacie(); widok = 'postacie'; render();
+}
+function wybierzPostac(id) {
+  const wiersz = postacieKonta.find(p => p.id === id);
+  if (!wiersz) return;
+  G = wiersz.data;
+  if (!G || G.version !== SAVE_VERSION || !G.postac) { alert('Zapis tej postaci jest uszkodzony.'); return; }
+  aktywnaPostacId = id; walka = null;
+  widok = G.postac.pz <= 0 ? 'koniec' : 'gra';
+  render();
+}
+
+/* ---------- kreator postaci (podręcznik rozdz. 8) ---------- */
+function nowyKreator() {
+  tworzenie = {
+    krok: 1, imie: '', pochodzenie: 'warszawa',
+    cechy: { BUD: 10, ZRE: 10, PER: 10, SPR: 10, CHA: 10, WYT: 10 },
+    profesja: 'Najemnik', pakiet: 'Snajper', bonusy: {}, opcjaStartu: 'zdrowy'
+  };
+  widok = 'tworzenie'; render();
+}
+function punktyCech() { return Object.values(tworzenie.cechy).reduce((a, b) => a + b, 0); }
+function wolnePunkty() {
+  const pula = tworzenie.pakiet === 'Zwyklak' ? 150 : 100;
+  return pula - Object.values(tworzenie.bonusy).reduce((a, b) => a + b, 0);
+}
+function cechyFinalne() {
+  const poch = DATA.pochodzenia.find(p => p.id === tworzenie.pochodzenie);
+  const c = { ...tworzenie.cechy };
+  for (const [kod, mod] of Object.entries(poch.mod)) c[kod] = clamp(c[kod] + mod, 4, 15);
+  return c;
+}
+function umiejetnoscKreatora(nazwa) {
+  const def = DATA.umiejetnosci.find(u => u.nazwa === nazwa);
+  const cechy = cechyFinalne();
+  let v = cechy[def.cecha] * 3 + (tworzenie.bonusy[nazwa] || 0);
+  if ((DATA.pakiety[tworzenie.pakiet].um || []).includes(nazwa)) v += 25;
+  return clamp(Math.round(v), 5, 95);
+}
+async function zakonczTworzenie() {
+  const t = tworzenie;
+  const cechy = cechyFinalne();
+  const pakietUm = DATA.pakiety[t.pakiet].um || [];
+  const bonusy = { ...t.bonusy };
+  for (const um of pakietUm) bonusy[um] = (bonusy[um] || 0) + 25;
+  const pzMax = 10 + cechy.WYT + Math.floor(cechy.BUD / 2);
+  const peMax = 160 + cechy.WYT * 5;
+  const postac = {
+    imie: t.imie.trim(), pochodzenie: t.pochodzenie, profesja: t.profesja, pakiet: t.pakiet,
+    pakietUm, cechy, bonusy, pz: pzMax, pzMax, pn: 0, pe: peMax, peMax,
+    psz: 2 + (t.pochodzenie === 'lublin' ? 1 : 0), gamble: 250, xp: 0, poziom: 1,
+    punktyRozwoju: 0, zaznaczone: {}, mutacje: [], choroba: null, dniBezLekow: 0,
+    ekwipunek: ['plecak','noz','bandaz','bandaz','racja','racja','racja']
+  };
+  // zestaw profesji (8.7)
+  const zestaw = DATA.zestawy[t.profesja] || 'terenowy';
+  if (zestaw === 'bojowy') postac.ekwipunek.push('pistolet','kamizelka_lekka', ...Array(12).fill('amunicja'));
+  if (zestaw === 'medyczny') postac.ekwipunek.push('zestaw_pp', ...Array(7).fill('leki'));
+  if (zestaw === 'techniczny') postac.ekwipunek.push('narzedzia','latarka','zlom','zlom','zlom');
+  if (zestaw === 'handlowy') postac.ekwipunek.push('towar','towar','towar');
+  if (zestaw === 'terenowy') postac.ekwipunek.push('namiot','lina');
+  if (t.pakiet === 'Historyk') postac.ekwipunek.push('artefakt');
+  // opcja startu (8.8)
+  if (t.opcjaStartu === 'zdrowy') postac.gamble -= 100;
+  if (t.opcjaStartu === 'choroba') {
+    postac.choroba = DATA.choroby[rnd(0, 19)];
+    postac.ekwipunek.push(...Array(7).fill('leki'));
+  }
+  G = nowyStan();
+  G.postac = postac;
+  G.lokacja = ['warszawa','krakow','czestochowa','trojmiasto','wroclaw','slask','lublin','neotajga'].includes(t.pochodzenie)
+    ? ({ slask: 'katowice' }[t.pochodzenie] || t.pochodzenie) : 'warszawa';
+  losujPogode();
+  log(`<b>${esc(postac.imie)}</b> — ${postac.profesja}, pakiet ${postac.pakiet}. Rok 2120, ${lokacja(G.lokacja).nazwa}. Witaj na pustkowiach.`, 'gold');
+  if (postac.choroba) log(`Choroba przewlekła: ${postac.choroba}. Pamiętaj o codziennych lekach!`, 'bad');
+  if (t.opcjaStartu === 'mutacja') losowaMutacja();
+  // zapis nowej postaci w Supabase (limit 3 wymusza też baza)
+  const { data, error } = await sb.from('characters')
+    .insert({ user_id: uzytkownik.id, name: postac.imie, data: G })
+    .select('id').single();
+  if (error) {
+    alert(/limit|3/i.test(error.message)
+      ? 'Masz już 3 postacie na koncie. Usuń jedną, aby utworzyć nową.'
+      : 'Nie udało się zapisać postaci: ' + error.message);
+    G = null; await pobierzPostacie(); widok = 'postacie'; render(); return;
+  }
+  aktywnaPostacId = data.id;
+  await pobierzPostacie();
+  tworzenie = null; widok = 'gra';
+  zapisz(); render();
+}
+
+/* ---------- eksport / import JSON (kopia zapasowa) ---------- */
+function eksportujZapis() {
+  const blob = new Blob([JSON.stringify(G, null, 2)], { type: 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'radiation-' + G.postac.imie.replace(/\s+/g, '_') + '.json';
+  a.click();
+  URL.revokeObjectURL(a.href);
+}
+function importujZapis(plik) {
+  const reader = new FileReader();
+  reader.onload = () => {
+    try {
+      const s = JSON.parse(reader.result);
+      if (!s || s.version !== SAVE_VERSION || !s.postac) throw new Error('zły format');
+      G = s; walka = null; widok = G.postac.pz <= 0 ? 'koniec' : 'gra';
+      log('Wczytano zapis z pliku JSON (kopia zapasowa).', 'gold');
+      zapisz(); render();
+    } catch (e) { alert('Nie udało się wczytać pliku zapisu.'); }
+  };
+  reader.readAsText(plik);
+}
+
+/* ---------- renderowanie ekranów ---------- */
+function hero(tytul, podtytul, img) {
+  return `<div class="hero"><img src="${img || 'img/07_ruiny_miasta.jpg'}" alt="">
+    <div class="cap"><h1>${tytul}</h1><p class="muted">${podtytul}</p></div></div>`;
+}
+function topbar() {
+  if (!uzytkownik) return '';
+  return `<div class="topbar"><div class="row">
+    <span class="title">☢ RADIATION</span>
+    <span class="small muted">${esc(uzytkownik.email)} · <span id="status-zapisu">${esc(ostatniZapis)}</span></span>
+    <span>
+      ${G && G.postac ? '<button class="small" onclick="zapiszDoBazy(true)">Zapisz</button>' : ''}
+      <button class="small" onclick="widok=\'postacie\';render()">Postacie</button>
+      <button class="small" onclick="wyloguj()">Wyloguj</button>
+    </span></div></div>`;
+}
+function dziennikHTML() {
+  return `<div class="panel"><h3>Dziennik</h3><div class="log">${
+    G.dziennik.map(w => `<p class="${w.klasa}"><span class="muted">[dzień ${w.dzien}]</span> ${w.tekst}</p>`).join('')
+  }</div></div>`;
+}
+function statystykiHTML() {
+  const p = G.postac;
+  const xpProg = DATA.poziomyXP[p.poziom] || (3300 + (p.poziom - 9) * 1200);
+  return `<div class="stats">
+    <div class="stat"><span>PŻ</span><b>${p.pz}/${p.pzMax}</b><div class="bar hp"><i style="width:${clamp(p.pz/p.pzMax*100,0,100)}%"></i></div></div>
+    <div class="stat"><span>Napromien.</span><b>${p.pn} PN</b><div class="bar rad"><i style="width:${p.pn}%"></i></div></div>
+    <div class="stat"><span>Energia PE</span><b>${p.pe}/${p.peMax}</b><div class="bar"><i style="width:${clamp(p.pe/p.peMax*100,0,100)}%"></i></div></div>
+    <div class="stat"><span>Gamble</span><b>${p.gamble}</b></div>
+    <div class="stat"><span>Poziom / XP</span><b>${p.poziom} · ${p.xp}</b><span class="small muted">nast. poziom: ${xpProg} XP</span></div>
+    <div class="stat"><span>Reputacja tu</span><b>${reputacja(G.lokacja)}</b></div>
+    <div class="stat"><span>Pkt Szczęścia</span><b>${p.psz}</b></div>
+    <div class="stat"><span>Dzień / godz.</span><b>${G.dzien} · ${String(G.godzina).padStart(2,'0')}:00</b></div>
+  </div>`;
+}
+function render() {
+  let html = topbar();
+  if (widok === 'brak-serwera') {
+    html += hero('Radiation', 'Postapokaliptyczna Polska, rok 2120. Mechanika SUZI, testy k100.', 'img/08_droga_przez_ruiny.jpg') +
+    `<div class="panel"><h2>Gra nie jest jeszcze podłączona do serwera</h2>
+     <p>Radiation działa online: każdy gracz loguje się na email i ma maksymalnie 3 postacie zapisane na serwerze.</p>
+     <p>Aby uruchomić grę, właściciel strony musi uzupełnić w pliku <span class="kbd">config.js</span> adres projektu Supabase
+     (<span class="kbd">SUPABASE_URL</span>) i publiczny klucz (<span class="kbd">SUPABASE_ANON_KEY</span>).
+     Instrukcja krok po kroku jest w pliku <span class="kbd">README.md</span>.</p></div>`;
+  }
+  else if (widok === 'logowanie' || widok === 'rejestracja') {
+    const rej = widok === 'rejestracja';
+    html += hero('Radiation', 'Postapokaliptyczna Polska, rok 2120. Zaloguj się, aby grać swoją postacią.', 'img/08_droga_przez_ruiny.jpg') +
+    `<div class="panel"><h2>${rej ? 'Rejestracja' : 'Logowanie'}</h2>
+     ${komunikatAuth ? `<p class="gold" style="color:var(--accent)">${esc(komunikatAuth)}</p>` : ''}
+     <label>Email<input id="auth-email" type="email" autocomplete="email" placeholder="twoj@email.pl"></label>
+     <label>Hasło<input id="auth-haslo" type="password" autocomplete="${rej ? 'new-password' : 'current-password'}" placeholder="min. 6 znaków"></label>
+     <button class="primary" onclick="authSubmit(${rej})">${rej ? 'Załóż konto' : 'Zaloguj się'}</button>
+     <button onclick="widok='${rej ? 'logowanie' : 'rejestracja'}';komunikatAuth='';render()">${rej ? 'Mam już konto' : 'Nie mam konta — rejestracja'}</button>
+     <p class="small muted">Konto służy tylko do zapisu postaci (max 3 na konto). Postacie zapisują się na serwerze i są dostępne z każdego urządzenia.</p></div>`;
+  }
+  else if (widok === 'postacie') {
+    html += hero('Twoje postacie', `Konto: ${esc(uzytkownik.email)} · ${postacieKonta.length}/3 postaci`, 'img/01_mapa_swiata_radiation.jpg');
+    if (komunikatAuth) html += `<div class="panel"><p>${esc(komunikatAuth)}</p></div>`;
+    for (const w of postacieKonta) {
+      const d = w.data || {}; const p = d.postac || {};
+      html += `<div class="panel"><h3>${esc(w.name)} ${p.pz <= 0 ? '☠' : ''}</h3>
+        <p class="muted">${esc(p.profesja || '')} · pakiet ${esc(p.pakiet || '')} · poziom ${p.poziom || 1} ·
+        ${d.lokacja ? esc(lokacja(d.lokacja).nazwa) : ''} · dzień ${d.dzien || 1}</p>
+        <button class="primary" onclick="wybierzPostac('${w.id}')">${p.pz <= 0 ? 'Zobacz podsumowanie' : 'Graj'}</button>
+        <button class="danger" onclick="usunPostac('${w.id}','${esc(w.name).replace(/'/g, "\\'")}')">Usuń postać</button></div>`;
+    }
+    html += `<div class="panel">
+      <button class="primary" ${postacieKonta.length >= 3 ? 'disabled' : ''} onclick="nowyKreator()">+ Nowa postać</button>
+      ${postacieKonta.length >= 3 ? '<p class="small muted">Masz już 3 postacie — to maksimum na konto. Usuń jedną, aby utworzyć nową.</p>' : ''}
+      </div>`;
+  }
+  else if (widok === 'tworzenie') html += ekranTworzenia();
+  else if (widok === 'gra') html += ekranGry();
+  else if (widok === 'walka') html += ekranWalki();
+  else if (widok === 'postac') html += ekranPostaci();
+  else if (widok === 'handel') html += ekranHandlu();
+  else if (widok === 'podroz') html += ekranPodrozy();
+  else if (widok === 'koniec') html += ekranKonca();
+  html += '<footer>Radiation — gra fanowska na podstawie podręcznika gry. Mechanika SUZI, testy k100.</footer>';
+  $app.innerHTML = html;
+  window.scrollTo(0, 0);
+}
+function authSubmit(rejestracja) {
+  const email = document.getElementById('auth-email').value.trim();
+  const haslo = document.getElementById('auth-haslo').value;
+  if (!email || haslo.length < 6) { komunikatAuth = 'Podaj email i hasło (min. 6 znaków).'; render(); return; }
+  if (rejestracja) zarejestruj(email, haslo); else zaloguj(email, haslo);
+}
+function ekranTworzenia() {
+  const t = tworzenie;
+  let h = hero('Nowa postać', 'Tworzenie postaci krok po kroku (podręcznik, rozdz. 8).', 'img/11_postac_w_masce.jpg');
+  if (t.krok === 1) {
+    h += `<div class="panel"><h2>1. Imię i pochodzenie</h2>
+      <label>Imię postaci<input id="tw-imie" value="${esc(t.imie)}" placeholder="np. Marek „Sokół” Zieliński"></label>
+      <label>Pochodzenie<select id="tw-poch" onchange="tworzenie.pochodzenie=this.value;render()">
+      ${DATA.pochodzenia.map(p => `<option value="${p.id}" ${t.pochodzenie === p.id ? 'selected' : ''}>${p.nazwa}</option>`).join('')}
+      </select></label>
+      <p class="muted">${esc(DATA.pochodzenia.find(p => p.id === t.pochodzenie).specjalna)}</p>
+      <button class="primary" onclick="tworzenie.imie=document.getElementById('tw-imie').value;
+        if(!tworzenie.imie.trim()){alert('Podaj imię postaci.');return;} tworzenie.krok=2;render()">Dalej: cechy</button></div>`;
+  } else if (t.krok === 2) {
+    const suma = punktyCech();
+    h += `<div class="panel"><h2>2. Cechy — rozdziel 60 punktów</h2>
+      <p>Każda cecha 6–14 (przed modyfikatorami pochodzenia). Rozdzielono: <b>${suma}/60</b>.</p>
+      <table>${DATA.cechy.map(c => `<tr><td><b>${c.kod}</b> ${c.nazwa}<br><span class="small muted">${c.opis}</span></td>
+        <td><button class="small" onclick="zmienCeche('${c.kod}',-1)">−</button>
+        <b style="font-size:1.2rem"> ${t.cechy[c.kod]} </b>
+        <button class="small" onclick="zmienCeche('${c.kod}',1)">+</button></td>
+        <td class="muted">po pochodzeniu: ${cechyFinalne()[c.kod]}</td></tr>`).join('')}</table>
+      <button onclick="losujCechy()">Losuj (2k6+3)</button>
+      <button class="primary" ${suma !== 60 ? 'disabled' : ''} onclick="tworzenie.krok=3;render()">Dalej: profesja</button>
+      <button onclick="tworzenie.krok=1;render()">Wstecz</button></div>`;
+  } else if (t.krok === 3) {
+    const pakiety = DATA.profesje[t.profesja];
+    if (!pakiety.includes(t.pakiet)) t.pakiet = pakiety[0];
+    const pak = DATA.pakiety[t.pakiet];
+    h += `<div class="panel"><h2>3. Profesja i pakiet SUZI</h2>
+      <label>Profesja<select onchange="tworzenie.profesja=this.value;render()">
+      ${Object.keys(DATA.profesje).map(p => `<option ${t.profesja === p ? 'selected' : ''}>${p}</option>`).join('')}</select></label>
+      <label>Pakiet<select onchange="tworzenie.pakiet=this.value;render()">
+      ${pakiety.map(p => `<option ${t.pakiet === p ? 'selected' : ''}>${p}</option>`).join('')}</select></label>
+      <p>Umiejętności pakietu (+25%): ${pak.um.length ? pak.um.map(u => `<span class="tag">${u} ${umiejetnoscKreatora(u)}%</span>`).join('') : 'brak — za to +50 wolnych punktów'}</p>
+      <p class="muted">Bajer: ${esc(pak.bajer)}</p>
+      <button class="primary" onclick="tworzenie.krok=4;render()">Dalej: wolne umiejętności</button>
+      <button onclick="tworzenie.krok=2;render()">Wstecz</button></div>`;
+  } else if (t.krok === 4) {
+    h += `<div class="panel"><h2>4. Wolne umiejętności</h2>
+      <p>Do rozdania: <b>${wolnePunkty()} pkt</b> (max +20% do jednej, max 75% na starcie).</p>
+      <table>${DATA.umiejetnosci.map(u => {
+        const b = t.bonusy[u.nazwa] || 0;
+        return `<tr><td>${u.nazwa}${u.spec ? ' *' : ''} <span class="muted small">(${u.cecha})</span></td>
+        <td><b>${umiejetnoscKreatora(u.nazwa)}%</b></td>
+        <td><button class="small" onclick="zmienBonus('${u.nazwa}',-5)">−5</button>
+        <button class="small" onclick="zmienBonus('${u.nazwa}',5)">+5</button>
+        <span class="small muted">+${b}</span></td></tr>`;
+      }).join('')}</table>
+      <button class="primary" ${wolnePunkty() !== 0 ? 'disabled' : ''} onclick="tworzenie.krok=5;render()">Dalej: start</button>
+      <button onclick="tworzenie.krok=3;render()">Wstecz</button></div>`;
+  } else if (t.krok === 5) {
+    const cechy = cechyFinalne();
+    const pzMax = 10 + cechy.WYT + Math.floor(cechy.BUD / 2);
+    h += `<div class="panel"><h2>5. Zdrowie na start (opcjonalnie, 8.8)</h2>
+      <p><b>${esc(t.imie)}</b>, ${t.profesja} / ${t.pakiet}. PŻ: ${pzMax}, PE: ${160 + cechy.WYT * 5}/dobę, gamble: 250.</p>
+      ${[['zdrowy','Zdrowy — płacę 100 gambli, bez choroby (zostaje 150)'],
+         ['choroba','Losowa choroba przewlekła — zachowuję 250 gambli i 7 dawek leków'],
+         ['mutacja','Mutacja startowa — zachowuję 250 gambli']]
+        .map(([v, opis]) => `<p><button class="${t.opcjaStartu === v ? 'primary' : ''}" onclick="tworzenie.opcjaStartu='${v}';render()">${opis}</button></p>`).join('')}
+      <button class="primary" onclick="zakonczTworzenie()">Rozpocznij grę</button>
+      <button onclick="tworzenie.krok=4;render()">Wstecz</button></div>`;
+  }
+  return h;
+}
+function zmienCeche(kod, delta) {
+  const v = tworzenie.cechy[kod] + delta;
+  if (v < 6 || v > 14) return;
+  tworzenie.cechy[kod] = v; render();
+}
+function losujCechy() {
+  for (const c of DATA.cechy) tworzenie.cechy[c.kod] = clamp(rnd(1,6) + rnd(1,6) + 3, 6, 14);
+  // korekta sumy do 60
+  let guard = 0;
+  while (punktyCech() !== 60 && guard++ < 200) {
+    const kod = pick(DATA.cechy).kod;
+    if (punktyCech() < 60 && tworzenie.cechy[kod] < 14) tworzenie.cechy[kod]++;
+    if (punktyCech() > 60 && tworzenie.cechy[kod] > 6) tworzenie.cechy[kod]--;
+  }
+  render();
+}
+function zmienBonus(nazwa, delta) {
+  const obecny = tworzenie.bonusy[nazwa] || 0;
+  const nowy = obecny + delta;
+  if (nowy < 0 || nowy > 20) return;
+  if (delta > 0 && wolnePunkty() < delta) return;
+  tworzenie.bonusy[nazwa] = nowy;
+  if (umiejetnoscKreatora(nazwa) > 75) { tworzenie.bonusy[nazwa] = obecny; return; }
+  render();
+}
+
+function ekranGry() {
+  const p = G.postac; const loc = lokacja(G.lokacja);
+  let h = `<div class="hero"><img src="img/07_ruiny_miasta.jpg" alt="">
+    <div class="cap"><h1 style="font-size:1.5rem">${esc(loc.nazwa)}</h1>
+    <p class="muted">Dzień ${G.dzien}, ${String(G.godzina).padStart(2,'0')}:00 · pogoda: ${esc(G.pogoda)} · populacja: ${loc.pop}</p></div></div>`;
+  h += `<div class="panel"><p>${esc(loc.opis)}</p>
+    <p class="muted"><b>${esc(p.imie)}</b> — ${esc(p.profesja)}, pakiet ${esc(p.pakiet)}${p.choroba ? ' · choroba: ' + esc(p.choroba) : ''}${p.mutacje.length ? ' · mutacje: ' + p.mutacje.map(esc).join(', ') : ''}</p>
+    ${statystykiHTML()}</div>`;
+  if (G.questy.length) {
+    h += `<div class="panel"><h3>Aktywne zlecenia</h3>` + G.questy.map((q, i) =>
+      `<div class="quest"><p>${esc(q.opis)}<br><span class="small muted">Nagroda: ${q.nagroda} gambli, ${q.xp} XP · cel: ${esc(lokacja(q.cel).nazwa)}</span></p>
+       <button class="small primary" onclick="wykonajQuest(${i})">Wykonaj zlecenie</button></div>`).join('') + `</div>`;
+  }
+  h += `<div class="panel"><h3>Co robisz?</h3><div class="actions">
+    <button onclick="widok='podroz';render()">🧭 Podróż do innego miasta</button>
+    <button onclick="eksploracja()">🔦 Szaber w ruinach (60 PE, 4 h)</button>
+    <button onclick="przyjmijQuest()">📜 Przyjmij zlecenie</button>
+    <button onclick="plotki()">🍺 Plotki w spelunie (20 PE)</button>
+    <button onclick="widok='handel';render()">⚖ Handel</button>
+    <button onclick="praca()">⛏ Prosta praca (60 PE, 4 h)</button>
+    <button onclick="leczenieWMiescie()">✚ Klinika (30 gambli)</button>
+    <button onclick="sen()">🌙 Sen do rana (regeneracja)</button>
+    <button onclick="widok='postac';render()">🎒 Postać i ekwipunek</button>
+    <button onclick="zdarzenieLosowe(false);zapisz();render()">☢ Wyjdź poza mury (ryzyko)</button>
+  </div></div>`;
+  h += dziennikHTML();
+  return h;
+}
+function ekranPodrozy() {
+  const p = G.postac;
+  let h = `<div class="panel"><h2>Podróż</h2>
+    <p class="muted">Pieszo ${predkoscMarszu()} km/h (WYT ${p.cechy.WYT}). Koszt: 10 PE za godzinę marszu. Energia: ${p.pe}/${p.peMax} PE.</p>
+    <img class="loc" src="img/01_mapa_swiata_radiation.jpg" alt="Mapa świata Radiation">
+    <table><tr><th>Cel</th><th>Odległość</th><th>Czas</th><th></th></tr>`;
+  for (const loc of DATA.lokacje) {
+    if (loc.id === G.lokacja) continue;
+    const km = odleglosc(G.lokacja, loc.id);
+    const godz = Math.max(2, Math.round(km / predkoscMarszu()));
+    h += `<tr><td><b>${esc(loc.nazwa)}</b><br><span class="small muted">${esc(loc.opis)}</span></td>
+      <td>${km} km</td><td>${godz} h<br><span class="small muted">${godz * 10} PE</span></td>
+      <td><button class="small primary" onclick="podroz('${loc.id}')">Idź</button></td></tr>`;
+  }
+  h += `</table><button onclick="widok='gra';render()">Wróć</button></div>` + dziennikHTML();
+  return h;
+}
+function ekranHandlu() {
+  const p = G.postac;
+  let h = `<div class="panel"><h2>Handel — ${esc(lokacja(G.lokacja).nazwa)}</h2>
+    <p>Gamble: <b>${p.gamble}</b> · reputacja tu: ${reputacja(G.lokacja)} · Handel: ${umiejetnosc('Handel')}%</p>
+    <h3>Kup</h3><table>`;
+  for (const it of DATA.przedmioty) {
+    h += `<tr><td><b>${it.nazwa}</b><br><span class="small muted">${esc(it.opis)}</span></td>
+      <td>${cenaKupna(it)} g</td>
+      <td><button class="small" ${p.gamble < cenaKupna(it) ? 'disabled' : ''} onclick="kup('${it.id}')">Kup</button></td></tr>`;
+  }
+  h += `</table><h3>Sprzedaj (test Handlu)</h3><table>`;
+  const unikalne = [...new Set(p.ekwipunek)];
+  if (!unikalne.length) h += '<tr><td class="muted">Plecak pusty.</td></tr>';
+  for (const id of unikalne) {
+    const it = przedmiot(id); if (!it) continue;
+    h += `<tr><td>${it.nazwa} ×${ilosc(id)}</td>
+      <td><button class="small" onclick="sprzedaj('${id}')">Sprzedaj 1</button></td></tr>`;
+  }
+  h += `</table><button onclick="widok='gra';render()">Wróć</button></div>` + dziennikHTML();
+  return h;
+}
+function ekranPostaci() {
+  const p = G.postac;
+  let h = `<div class="panel"><h2>${esc(p.imie)}</h2>
+    <p class="muted">${esc(p.profesja)} · pakiet ${esc(p.pakiet)} · pochodzenie: ${esc(DATA.pochodzenia.find(x => x.id === p.pochodzenie).nazwa)}</p>
+    <p class="small muted">Bajer: ${esc(DATA.pakiety[p.pakiet].bajer)}</p>
+    ${statystykiHTML()}
+    <h3>Cechy</h3><div class="stats">${DATA.cechy.map(c =>
+      `<div class="stat"><span>${c.kod} ${c.nazwa}</span><b>${p.cechy[c.kod]}</b></div>`).join('')}</div>
+    <p class="small muted">Broń: ${esc(bronPostaci().nazwa)} (${bronPostaci().obrazenia}) · pancerz: ${pancerzPostaci()} ·
+    amunicja: ${ilosc('amunicja')} · punkty rozwoju: ${p.punktyRozwoju}</p></div>`;
+  h += `<div class="panel"><h3>Umiejętności SUZI</h3>
+    ${p.punktyRozwoju > 0 ? '<p class="small">Masz punkty rozwoju — kliknij +1% przy umiejętności (koszt wg podręcznika 8.12).</p>' : ''}
+    <table>${DATA.umiejetnosci.map(u => {
+      const v = umiejetnosc(u.nazwa);
+      const koszt = v <= 40 ? 1 : v <= 60 ? 2 : v <= 80 ? 3 : 5;
+      return `<tr><td>${u.nazwa}${u.spec ? ' *' : ''} <span class="muted small">(${u.cecha})</span></td>
+        <td><b>${v}%</b></td>
+        <td>${p.punktyRozwoju >= koszt && v < 95 ? `<button class="small" onclick="rozwojUmiejetnosci('${u.nazwa}',${koszt})">+1% (${koszt} pkt)</button>` : ''}</td></tr>`;
+    }).join('')}</table></div>`;
+  h += `<div class="panel"><h3>Ekwipunek</h3><table>`;
+  const unikalne = [...new Set(p.ekwipunek)];
+  if (!unikalne.length) h += '<tr><td class="muted">Pusto.</td></tr>';
+  for (const id of unikalne) {
+    const it = przedmiot(id); if (!it) continue;
+    h += `<tr><td><b>${it.nazwa}</b> ×${ilosc(id)}<br><span class="small muted">${esc(it.opis)}</span></td>
+      <td><button class="small" onclick="uzyjPrzedmiotu('${id}');widok='postac';render()">Użyj</button></td></tr>`;
+  }
+  h += `</table>
+    <h3>Zapis gry</h3>
+    <p class="small muted">Postać zapisuje się automatycznie na serwerze po każdej akcji. Dodatkowo możesz pobrać kopię zapasową JSON.</p>
+    <button onclick="zapiszDoBazy(true)">Zapisz na serwerze teraz</button>
+    <button onclick="eksportujZapis()">Pobierz kopię JSON</button>
+    <label class="btn">Wczytaj kopię JSON<input type="file" accept=".json,application/json" style="display:none"
+      onchange="if(this.files[0])importujZapis(this.files[0])"></label>
+    <p><button class="primary" onclick="widok='gra';render()">Wróć do gry</button></p></div>`;
+  h += dziennikHTML();
+  return h;
+}
+function rozwojUmiejetnosci(nazwa, koszt) {
+  const p = G.postac;
+  if (p.punktyRozwoju < koszt) return;
+  p.punktyRozwoju -= koszt;
+  p.bonusy[nazwa] = (p.bonusy[nazwa] || 0) + 1;
+  log(`Rozwój: ${nazwa} teraz ${umiejetnosc(nazwa)}%.`, 'good');
+  zapisz(); render();
+}
+function ekranWalki() {
+  const p = G.postac; const s = walka.stwor; const bron = bronPostaci();
+  let h = `<div class="panel"><h2>Walka — runda ${walka.runda}</h2>
+    ${s.img ? `<img class="loc" src="${s.img}" alt="${esc(s.nazwa)}">` : ''}
+    <h3>${esc(s.nazwa)} <span class="muted small">(zagrożenie ${s.zagr}/10)</span></h3>
+    <p>${esc(s.opis)}</p>
+    <div class="stats">
+      <div class="stat"><span>Wróg PŻ</span><b>${Math.max(0, s.pz)}/${s.pzMax}</b>
+        <div class="bar hp"><i style="width:${clamp(s.pz/s.pzMax*100,0,100)}%"></i></div></div>
+      <div class="stat"><span>Pancerz wroga</span><b>${s.pancerz}</b></div>
+      <div class="stat"><span>Atak wroga</span><b>${s.atak}%</b></div>
+      <div class="stat"><span>Twoje PŻ</span><b>${p.pz}/${p.pzMax}</b>
+        <div class="bar hp"><i style="width:${clamp(p.pz/p.pzMax*100,0,100)}%"></i></div></div>
+    </div>
+    <p class="muted">Twoja broń: <b>${esc(bron.nazwa)}</b> (${bron.obrazenia}${bron.modBud ? ' + mod. BUD' : ''}, ${bron.um} ${umiejetnosc(bron.um)}%) ·
+    pancerz: ${pancerzPostaci()} · amunicja: ${ilosc('amunicja')}${walka.celowanie ? ' · <b>celujesz (+10%)</b>' : ''}</p>
+    <div class="actions">
+      <button class="primary" onclick="atakGracza()">⚔ Atakuj</button>
+      <button onclick="celuj()">🎯 Celuj (+10% do ataku)</button>
+      <button onclick="uzyjWLeczeniuWalka()">✚ Użyj leczenia</button>
+      <button onclick="ucieczka()">🏃 Uciekaj (test Kondycji)</button>
+    </div></div>`;
+  h += dziennikHTML();
+  return h;
+}
+function ekranKonca() {
+  const p = G.postac; const st = G.statystyki;
+  return hero('Koniec', esc(G.powodSmierci || 'Pustkowia okazały się silniejsze.'), 'img/09_miasto_po_zagladzie.jpg') +
+  `<div class="panel"><h2>${esc(p.imie)} — nekrolog</h2>
+    <p>${esc(p.profesja)}, pakiet ${esc(p.pakiet)}, poziom ${p.poziom}. Przeżył ${G.dzien} dni w Nowej Polsce.</p>
+    <table>
+      <tr><td>Zdobyte XP</td><td><b>${p.xp}</b></td></tr>
+      <tr><td>Walki / zabite stwory</td><td><b>${st.walki} / ${st.zabici}</b></td></tr>
+      <tr><td>Wykonane zlecenia</td><td><b>${st.questy}</b></td></tr>
+      <tr><td>Podróże / szabry</td><td><b>${st.podroze} / ${st.szabry}</b></td></tr>
+      <tr><td>Gamble przy zwłokach</td><td><b>${p.gamble}</b></td></tr>
+    </table>
+    <p class="muted">Śmierć w Radiation jest nieodwołalna. Usuń postać z listy albo utwórz nową (max 3 na konto).</p>
+    <button class="primary" onclick="widok='postacie';render()">Moje postacie</button>
+    <button onclick="eksportujZapis()">Pobierz zapis JSON</button></div>` + dziennikHTML();
+}
+
+/* ---------- start ---------- */
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.register('sw.js').catch(() => {});
+}
+inicjujSupabase();

@@ -1,0 +1,124 @@
+# Radiation — gra online (PWA + Supabase + GitHub Pages)
+
+Tekstowa gra RPG / klikanka postapokaliptyczna na podstawie finalnego podręcznika
+gry Radiation. Mechanika **SUZI**, testy **k100**, 12 miast Nowej Polski, podróże,
+questy, handel, walka turowa ze stworami z bestiariusza, rozwój postaci.
+
+Gra jest **online**: każdy gracz loguje się na email i ma **maksymalnie 3 postacie**
+zapisane na serwerze (dostępne z każdego urządzenia).
+
+- **Front:** statyczne pliki (HTML/CSS/vanilla JS) hostowane za darmo na **GitHub Pages**.
+- **Backend:** darmowy **Supabase** — Auth (email + hasło) i baza Postgres z tabelą
+  `characters`. Bezpieczeństwo zapewniają reguły RLS (każdy widzi tylko swoje postacie),
+  a limit 3 postaci wymusza trigger w bazie.
+- Service worker cache'uje tylko pliki gry; dane postaci zawsze pobierane są z Supabase.
+
+## Uruchomienie krok po kroku
+
+### 1. Załóż darmowy projekt Supabase
+
+1. Wejdź na <https://supabase.com> i załóż konto (możesz przez GitHub).
+2. Kliknij **New project**, wybierz nazwę (np. `radiation`), ustaw hasło bazy
+   (zapisz je, nie będzie potrzebne w grze) i region np. Frankfurt.
+3. Poczekaj, aż projekt się utworzy.
+
+### 2. Utwórz tabelę postaci
+
+1. W projekcie Supabase otwórz **SQL Editor** (ikona w lewym menu).
+2. Kliknij **New query**, wklej całą zawartość pliku
+   [`supabase/schema.sql`](supabase/schema.sql) i kliknij **Run**.
+3. Powinieneś zobaczyć komunikat o sukcesie. W **Table Editor** pojawi się tabela
+   `characters`.
+
+### 3. Podłącz grę do projektu
+
+1. W Supabase otwórz **Settings → API** (albo **Project Settings → API Keys**).
+2. Skopiuj **Project URL** oraz klucz **anon / public**.
+3. W pliku [`config.js`](config.js) uzupełnij:
+
+   ```js
+   window.RADIATION_CONFIG = {
+     SUPABASE_URL: 'https://twoj-projekt.supabase.co',
+     SUPABASE_ANON_KEY: 'eyJ...' // klucz anon/public
+   };
+   ```
+
+   Klucz anon jest publiczny i może leżeć w repozytorium — dostęp do danych
+   ograniczają reguły RLS. **Nigdy nie wklejaj tu klucza `service_role`.**
+
+### 4. Opublikuj na GitHub Pages
+
+1. Utwórz na GitHubie publiczne repozytorium, np. `radiation`.
+2. Wgraj do niego zawartość tego folderu (`index.html`, `app.js`, `data.js`,
+   `config.js`, `style.css`, `manifest.webmanifest`, `sw.js`, `icons/`, `img/`,
+   opcjonalnie `supabase/` i ten README).
+3. W repozytorium otwórz **Settings → Pages** i ustaw:
+   **Source: Deploy from a branch**, gałąź `main`, folder `/ (root)`. Zapisz.
+4. Po chwili gra będzie dostępna pod adresem
+   `https://TWOJA-NAZWA.github.io/radiation/`.
+
+### 5. Ustaw adresy powrotne w Supabase (ważne dla rejestracji)
+
+Żeby linki z emaila potwierdzającego konto prowadziły do gry:
+
+1. W Supabase otwórz **Authentication → URL Configuration**.
+2. **Site URL** ustaw na adres gry, np. `https://TWOJA-NAZWA.github.io/radiation/`.
+3. W **Redirect URLs** dodaj ten sam adres (możesz też dodać `http://localhost:8000/`
+   do testów lokalnych).
+
+Opcjonalnie: w **Authentication → Providers → Email** możesz wyłączyć
+„Confirm email”, jeśli chcesz, żeby gracze mogli grać od razu po rejestracji
+bez klikania linku w emailu. Gra obsługuje oba warianty.
+
+### 6. Graj
+
+Otwórz adres gry, zarejestruj konto (email + hasło), potwierdź email, jeśli
+Supabase o to poprosi, zaloguj się i utwórz postać. Na telefonie możesz dodać
+grę do ekranu głównego (PWA — manifest i ikony są przygotowane).
+
+## Test lokalny
+
+```bash
+cd gra
+python3 -m http.server 8000
+# otwórz http://localhost:8000
+```
+
+Bez uzupełnionego `config.js` gra pokaże ekran „gra nie jest jeszcze podłączona
+do serwera” zamiast błędu.
+
+## Jak grać
+
+1. **Tworzenie postaci** — imię, pochodzenie (modyfikatory cech), 60 punktów na
+   6 cech (BUD, ZRE, PER, SPR, CHA, WYT), profesja i pakiet SUZI (5 umiejętności
+   +25% i Bajer), 100 wolnych punktów umiejętności, zdrowie/choroba/mutacja na start.
+2. **Testy k100** — rzut 1–100 ≤ wartość umiejętności to sukces; rzut ≤ 1/10 celu
+   to krytyk, 96–100 to fumble. Rany i napromieniowanie obniżają testy.
+3. **Akcje** — podróże między 12 miastami (czas, pogoda, zdarzenia), szaber,
+   zlecenia, plotki, handel w gambach, praca, klinika, sen (regeneracja PE i PŻ).
+4. **Walka** — turowa, inicjatywa, broń i amunicja, pancerz, uniki, ucieczka,
+   łupy i XP. Śmierć jest nieodwołalna (Punkt Szczęścia może uratować raz).
+5. **Rozwój** — XP, poziomy, punkty rozwoju na umiejętności; rozwój przez użycie.
+6. **Zapis** — automatyczny na serwerze po każdej akcji (+ przycisk „Zapisz”).
+   W ekranie postaci możesz też pobrać/wczytać kopię zapasową JSON.
+
+## Struktura plików
+
+| Plik | Rola |
+|---|---|
+| `index.html` | strona gry |
+| `config.js` | adres i publiczny klucz Supabase (do uzupełnienia) |
+| `data.js` | dane gry z podręcznika (profesje, pakiety, lokacje, stwory, przedmioty) |
+| `app.js` | logika gry, ekrany, auth, zapis do Supabase |
+| `style.css` | wygląd (mobile-first, ciemny klimat) |
+| `manifest.webmanifest`, `sw.js`, `icons/` | PWA (instalacja, cache plików gry) |
+| `img/` | grafiki z projektu Radiation |
+| `supabase/schema.sql` | tabela `characters`, RLS, trigger limitu 3 postaci |
+
+## Uwagi
+
+- Darmowy plan Supabase wystarcza na długo: baza 500 MB, 50 000 aktywnych
+  użytkowników miesięcznie. Projekt nieużywany przez dłuższy czas może zostać
+  uśpiony — wystarczy wtedy wejść do panelu Supabase i go obudzić.
+- Limit 3 postaci działa na trzech poziomach: przycisk w UI, komunikat gry
+  i trigger w bazie danych.
