@@ -302,6 +302,15 @@ input,select,textarea{max-width:100%}
   font-size:.92rem;background:var(--panel2)}
 .karczma-podglad{background:var(--bg2);border:1px dashed var(--line);border-radius:12px;
   padding:8px 12px;margin:0 0 8px;word-break:break-word}
-.karczma-sciaga{margin:4px 0 10px}
-.karczma-sciaga summary{cursor:pointer;min-height:44px;display:flex;align-items:center;
-  font-size:.9rem;color:var(--muted)}
+.karczma-legenda{background:var(--bg2);border:1px solid var(--line);border-radius:12px;
+  padding:8px 12px;margin:8px 0;font-size:.9rem;line-height:1.45}
+.karczma-legenda-tytul{margin:0 0 4px;font-weight:800;color:var(--accent2)}
+.karczma-legenda ul{list-style:none;margin:0;padding:0;display:grid;
+  grid-template-columns:repeat(auto-fit,minmax(min(230px,100%),1fr));gap:2px 16px}
+.karczma-legenda li{margin:0}
+.karczma-legenda code{background:var(--panel);border:1px solid var(--line);border-radius:6px;
+  padding:0 5px;font-size:.92em;white-space:nowrap}
+.karczma-mg-wiersz{display:flex;justify-content:flex-end;margin-top:2px}
+button.karczma-plus{margin:0;min-width:44px;min-height:44px;padding:0;border-radius:99px;
+  font-size:1.35rem;font-weight:800;line-height:1;background:var(--panel2);color:var(--accent2)}
+button.karczma-plus.otwarty{background:var(--accent-bg);color:#2a2005}

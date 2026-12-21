@@ -41,6 +41,8 @@ let najnowszeOgloszenie = null;
 let panelMG = { gracze: [], postacie: [], ogloszenia: [], wybrana: null, komunikat: '', ladowanie: false };
 let karczma = { wiadomosci: [], ladowanie: false, niedostepna: false, komunikat: '' };
 let karczmaTimer = null; // polling nowych wiadomości, gdy ekran karczmy otwarty
+let karczmaRozwinietaId = null; // wiadomość z rozwiniętymi opcjami MG (jedna naraz)
+let karczmaKwotaXP = ''; // wpisana własna kwota XP — polling jej nie kasuje
 let biblioteka = { kategoria: null, wpisId: null, szukaj: '' }; // Kodeks: wybrana kategoria/wpis, fraza
 let komunikatEkwipunku = ''; // widoczny komunikat po akcji na ekwipunku (ekran postaci)
 let zapisWToku = false, zapisZaplanowany = null, ostatniZapis = '';
@@ -1962,15 +1964,25 @@ function wiadomosciKarczmyHTML() {
       ${w.xp_awarded > 0 ? `<span class="tag karczma-xp">+${w.xp_awarded} XP od MG</span>` : ''}</p>
       <div class="karczma-tresc">${KarczmaFormat.formatujKarczme(w.body)}</div>`;
     if (czyAdmin) {
-      h += `<div class="karczma-akcje-mg">
-        <span class="small muted">Nagroda MG:</span>
-        <button class="small" onclick="karczmaNagrodzXP('${w.id}',5)">+5 XP</button>
-        <button class="small" onclick="karczmaNagrodzXP('${w.id}',10)">+10 XP</button>
-        <button class="small" onclick="karczmaNagrodzXP('${w.id}',25)">+25 XP</button>
-        <span><input id="karczma-xp-${w.id}" type="number" min="1" max="500" placeholder="inna kwota" aria-label="Własna kwota XP">
-        <button class="small" onclick="karczmaNagrodzXP('${w.id}',0)">Przyznaj XP</button></span>
-        <button class="small danger" onclick="karczmaUsunWiadomosc('${w.id}')">Usuń (moderacja)</button>
+      const rozwinieta = karczmaRozwinietaId === w.id;
+      h += `<div class="karczma-mg-wiersz">
+        <button type="button" class="karczma-plus${rozwinieta ? ' otwarty' : ''}"
+          aria-expanded="${rozwinieta}" aria-label="${rozwinieta ? 'Zwiń' : 'Rozwiń'} opcje Mistrza Gry dla wiadomości postaci ${esc(w.character_name)}"
+          title="Opcje Mistrza Gry" onclick="karczmaPrzelaczOpcjeMG('${w.id}')">${rozwinieta ? '−' : '+'}</button>
       </div>`;
+      if (rozwinieta) {
+        h += `<div class="karczma-akcje-mg">
+          <span class="small muted">Nagroda MG:</span>
+          <button class="small" onclick="karczmaNagrodzXP('${w.id}',5)">+5 XP</button>
+          <button class="small" onclick="karczmaNagrodzXP('${w.id}',10)">+10 XP</button>
+          <button class="small" onclick="karczmaNagrodzXP('${w.id}',25)">+25 XP</button>
+          <span><input id="karczma-xp-${w.id}" type="number" min="1" max="500" placeholder="inna kwota"
+            aria-label="Własna kwota XP" value="${esc(karczmaKwotaXP)}"
+            oninput="karczmaKwotaXP=this.value">
+          <button class="small" onclick="karczmaNagrodzXP('${w.id}',0)">Przyznaj XP</button></span>
+          <button class="small danger" onclick="karczmaUsunWiadomosc('${w.id}')">Usuń (moderacja)</button>
+        </div>`;
+      }
     } else if (wlasna) {
       h += `<div class="karczma-akcje-mg">
         <button class="small danger" onclick="karczmaUsunWiadomosc('${w.id}')">Usuń swoją wiadomość</button>
@@ -1978,6 +1990,11 @@ function wiadomosciKarczmyHTML() {
     }
     return h + '</div>';
   }).join('');
+}
+function karczmaPrzelaczOpcjeMG(id) {
+  karczmaRozwinietaId = karczmaRozwinietaId === id ? null : id;
+  karczmaKwotaXP = '';
+  odswiezListeKarczmy();
 }
 function ekranKarczmy() {
   let h = hero('Karczma „Pod Promiennym Kuflem”',
@@ -2005,6 +2022,18 @@ function ekranKarczmy() {
     <p class="muted">Piszesz jako <b>${maPostac ? esc(G.postac.imie) : 'Mistrz Gry (bez aktywnej postaci)'}</b>.
     Mów w klimacie: co robi i mówi Twoja postać, nie Ty. Dobre akcje MG może nagrodzić XP.</p>
     <p id="karczma-komunikat" class="gold">${esc(karczma.komunikat || '')}</p>
+    <div class="karczma-legenda" aria-label="Instrukcja formatowania wiadomości">
+      <p class="karczma-legenda-tytul">Jak pisać w karczmie</p>
+      <ul>
+        <li><code>*siada przy ladzie*</code> <span class="karczma-akcja">akcja postaci</span></li>
+        <li>zwykły tekst = <b>wypowiedź</b></li>
+        <li><code>**Uwaga!**</code> <b>pogrubienie / okrzyk</b></li>
+        <li><code>_ciekawe..._</code> <span class="karczma-mysl">myśl postaci</span></li>
+        <li><code>((wracam za 10 min))</code> <span class="karczma-ooc">uwaga gracza (OOC)</span></li>
+        <li><code>~~tekst~~</code> <s>przekreślenie</s></li>
+        <li><code>&gt; cudze słowa</code> cytat</li>
+      </ul>
+    </div>
     <div id="karczma-lista" class="karczma-lista">${wiadomosciKarczmyHTML()}</div>`;
   if (zywa) {
     h += `<label>Twoja postać mówi / robi:</label>
@@ -2023,10 +2052,6 @@ function ekranKarczmy() {
         <div class="karczma-tresc" id="karczma-podglad-tresc"></div>
       </div>
       <p class="small muted"><span id="karczma-licznik">0</span>/1000 znaków · Enter wysyła, Shift+Enter nowa linia</p>
-      <details class="karczma-sciaga"><summary>Jak formatować? *akcja* · **pogrubienie** · _myśl_ · ((OOC))</summary>
-        <p class="small muted">*siada przy ladzie* — akcja postaci · zwykły tekst — wypowiedź ·
-        **Uwaga!** — pogrubienie · _ciekawe..._ — myśl · ((wracam za 10 minut)) — uwaga gracza ·
-        ~~przekreślenie~~ · linia zaczęta od &gt; — cytat.</p></details>
       <button class="primary" onclick="karczmaWyslij()">Powiedz w karczmie</button>`;
   } else if (maPostac && !zywa) {
     h += '<p class="muted">Martwa postać nie może już mówić w karczmie. ☠</p>';
