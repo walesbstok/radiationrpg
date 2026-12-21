@@ -889,6 +889,7 @@ async function inicjujSupabase() {
 async function pobierzPostacie() {
   const { data, error } = await sb.from('characters')
     .select('id,name,data,created_at,updated_at')
+    .eq('user_id', uzytkownik.id)
     .order('created_at', { ascending: true });
   if (error) { komunikatAuth = 'Błąd pobierania postaci: ' + error.message; postacieKonta = []; return; }
   postacieKonta = data || [];
