@@ -1960,7 +1960,7 @@ function wiadomosciKarczmyHTML() {
       <p class="karczma-naglowek"><b>${esc(w.character_name)}</b>
       <span class="small muted">${esc(czas)}</span>
       ${w.xp_awarded > 0 ? `<span class="tag karczma-xp">+${w.xp_awarded} XP od MG</span>` : ''}</p>
-      <p class="karczma-tresc">${esc(w.body).replace(/\n/g, '<br>')}</p>`;
+      <div class="karczma-tresc">${KarczmaFormat.formatujKarczme(w.body)}</div>`;
     if (czyAdmin) {
       h += `<div class="karczma-akcje-mg">
         <span class="small muted">Nagroda MG:</span>
@@ -2007,11 +2007,26 @@ function ekranKarczmy() {
     <p id="karczma-komunikat" class="gold">${esc(karczma.komunikat || '')}</p>
     <div id="karczma-lista" class="karczma-lista">${wiadomosciKarczmyHTML()}</div>`;
   if (zywa) {
-    h += `<label>Twoja postać mówi / robi:
-      <textarea id="karczma-tresc" rows="3" maxlength="1000"
+    h += `<label>Twoja postać mówi / robi:</label>
+      <div class="karczma-format-pasek" role="toolbar" aria-label="Formatowanie wiadomości">
+        <button type="button" onclick="karczmaWstawFormat('*','*')" title="Akcja postaci">*Akcja*</button>
+        <button type="button" onclick="karczmaWstawFormat('**','**')" title="Pogrubienie"><b>Pogrubienie</b></button>
+        <button type="button" onclick="karczmaWstawFormat('_','_')" title="Myśl postaci"><i>Myśl</i></button>
+        <button type="button" onclick="karczmaWstawFormat('((', '))')" title="Uwaga gracza poza postacią">((OOC))</button>
+        <button type="button" onclick="karczmaWstawFormat('~~','~~')" title="Przekreślenie"><s>Przekreślenie</s></button>
+      </div>
+      <textarea id="karczma-tresc" rows="3" maxlength="1000" aria-label="Treść wiadomości w karczmie"
         placeholder="np. *stawia kufel na stole* Słyszeliście, co szwenda się pod Warszawą?"
-        onkeydown="karczmaEnter(event)" oninput="karczmaLicznik()"></textarea></label>
+        onkeydown="karczmaEnter(event)" oninput="karczmaLicznik()"></textarea>
+      <div id="karczma-podglad" class="karczma-podglad" hidden>
+        <span class="small muted">Podgląd:</span>
+        <div class="karczma-tresc" id="karczma-podglad-tresc"></div>
+      </div>
       <p class="small muted"><span id="karczma-licznik">0</span>/1000 znaków · Enter wysyła, Shift+Enter nowa linia</p>
+      <details class="karczma-sciaga"><summary>Jak formatować? *akcja* · **pogrubienie** · _myśl_ · ((OOC))</summary>
+        <p class="small muted">*siada przy ladzie* — akcja postaci · zwykły tekst — wypowiedź ·
+        **Uwaga!** — pogrubienie · _ciekawe..._ — myśl · ((wracam za 10 minut)) — uwaga gracza ·
+        ~~przekreślenie~~ · linia zaczęta od &gt; — cytat.</p></details>
       <button class="primary" onclick="karczmaWyslij()">Powiedz w karczmie</button>`;
   } else if (maPostac && !zywa) {
     h += '<p class="muted">Martwa postać nie może już mówić w karczmie. ☠</p>';
@@ -2027,6 +2042,26 @@ function karczmaLicznik() {
   const el = document.getElementById('karczma-tresc');
   const licznik = document.getElementById('karczma-licznik');
   if (el && licznik) licznik.textContent = el.value.length;
+  const podglad = document.getElementById('karczma-podglad');
+  const tresc = document.getElementById('karczma-podglad-tresc');
+  if (podglad && tresc) {
+    const ma = !!(el && el.value.trim());
+    podglad.hidden = !ma;
+    if (ma) tresc.innerHTML = KarczmaFormat.formatujKarczme(el.value.trim());
+  }
+}
+function karczmaWstawFormat(otw, zam) {
+  const el = document.getElementById('karczma-tresc');
+  if (!el) return;
+  const start = el.selectionStart == null ? el.value.length : el.selectionStart;
+  const koniec = el.selectionEnd == null ? start : el.selectionEnd;
+  const zaznaczenie = el.value.slice(start, koniec);
+  el.value = el.value.slice(0, start) + otw + zaznaczenie + zam + el.value.slice(koniec);
+  el.focus();
+  const kursor = start + otw.length + zaznaczenie.length;
+  el.setSelectionRange(zaznaczenie ? kursor + zam.length : kursor,
+    zaznaczenie ? kursor + zam.length : kursor);
+  karczmaLicznik();
 }
 function karczmaEnter(event) {
   if (event.key === 'Enter' && !event.shiftKey) {
