@@ -106,6 +106,32 @@ pokazuje. Aby dodać kolejnego administratora, dopisz go w tabeli `admins`
 (np. analogicznym `insert ... select ... from auth.users where email = '...'`
 w SQL Editorze).
 
+## Karczma
+
+**Karczma „Pod Promiennym Kuflem”** to wspólny czat klimatyczny: gracze piszą
+do siebie **jako swoje postacie** (wiadomość pokazuje nazwę postaci, nie email
+gracza). Wejście przyciskiem **🍺 Karczma** w górnym pasku albo z głównego
+ekranu gry; pisze się aktywną postacią, więc najpierw trzeba ją wybrać
+z listy postaci. Wiadomości odświeżają się same co ok. 5 sekund, widać
+ostatnie 100, jedna wiadomość ma maks. 1000 znaków.
+
+Mistrz Gry (administrator) widzi przy każdej wiadomości przyciski nagrody
+**+5 / +10 / +25 XP** oraz pole własnej kwoty (1–500 XP). Przyznane XP trafia
+od razu na postać autora (z awansem poziomu i wpisem do jej dziennika),
+a przy wiadomości pojawia się oznaczenie „+X XP od MG” (suma nagród).
+MG może też usuwać wiadomości (moderacja); gracz może usunąć własną.
+
+### Włączenie karczmy
+
+Wymaga wcześniej uruchomionych `supabase/schema.sql` i `supabase/admin.sql`
+(panel Mistrza Gry). Potem w Supabase otwórz **SQL Editor → New query**,
+wklej całą zawartość pliku [`supabase/karczma.sql`](supabase/karczma.sql)
+i kliknij **Run**. Skrypt tworzy tabelę `tavern_messages` z regułami RLS
+(czytają zalogowani, pisze się tylko jako własna postać, usuwa autor lub MG)
+oraz funkcję `award_tavern_xp()` przyznającą XP. Jest idempotentny —
+można go uruchamiać wielokrotnie. Bez niego gra działa normalnie,
+a karczma pokazuje komunikat „Karczma nie jest jeszcze otwarta”.
+
 ## Test lokalny
 
 ```bash
@@ -145,6 +171,7 @@ do serwera” zamiast błędu.
 | `img/` | grafiki z projektu Radiation |
 | `supabase/schema.sql` | tabela `characters`, RLS, trigger limitu 3 postaci |
 | `supabase/admin.sql` | panel Mistrza Gry: `admins`, `is_admin()`, polityki admina, `announcements`, `admin_list_players()` |
+| `supabase/karczma.sql` | karczma: `tavern_messages`, RLS, funkcja `award_tavern_xp()` (nagrody XP od MG) |
 
 ## Uwagi
 

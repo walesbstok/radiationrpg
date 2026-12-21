@@ -39,6 +39,8 @@ let komunikatAuth = '';
 let czyAdmin = false;  // czy zalogowany użytkownik jest administratorem/MG
 let najnowszeOgloszenie = null;
 let panelMG = { gracze: [], postacie: [], ogloszenia: [], wybrana: null, komunikat: '', ladowanie: false };
+let karczma = { wiadomosci: [], ladowanie: false, niedostepna: false, komunikat: '' };
+let karczmaTimer = null; // polling nowych wiadomości, gdy ekran karczmy otwarty
 let zapisWToku = false, zapisZaplanowany = null, ostatniZapis = '';
 
 function nowyStan() {
@@ -781,6 +783,8 @@ async function wyloguj() {
   uzytkownik = null; postacieKonta = []; aktywnaPostacId = null; G = null; walka = null;
   czyAdmin = false; najnowszeOgloszenie = null;
   panelMG = { gracze: [], postacie: [], ogloszenia: [], wybrana: null, komunikat: '', ladowanie: false };
+  karczma = { wiadomosci: [], ladowanie: false, niedostepna: false, komunikat: '' };
+  zatrzymajPollingKarczmy();
   widok = 'logowanie'; render();
 }
 async function usunPostac(id, imie) {
@@ -915,6 +919,7 @@ function topbar() {
     <span class="small muted">${esc(uzytkownik.email)} · <span id="status-zapisu">${esc(ostatniZapis)}</span></span>
     <span>
       ${G && G.postac ? '<button class="small" onclick="zapiszDoBazy(true)">Zapisz</button>' : ''}
+      ${(G && G.postac) || czyAdmin ? '<button class="small" onclick="otworzKarczme()">🍺 Karczma</button>' : ''}
       ${czyAdmin ? '<button class="small" onclick="otworzPanelMG()">☢ Panel Mistrza Gry</button>' : ''}
       <button class="small" onclick="widok=\'postacie\';render()">Postacie</button>
       <button class="small" onclick="wyloguj()">Wyloguj</button>
@@ -986,8 +991,11 @@ function render() {
   else if (widok === 'podroz') html += ekranPodrozy();
   else if (widok === 'koniec') html += ekranKonca();
   else if (widok === 'panel-mg') html += ekranPaneluMG();
+  else if (widok === 'karczma') html += ekranKarczmy();
   html += '<footer>Radiation — gra fanowska na podstawie podręcznika gry. Mechanika SUZI, testy k100.</footer>';
   $app.innerHTML = html;
+  if (widok === 'karczma') { uruchomPollingKarczmy(); przewinKarczme(); }
+  else zatrzymajPollingKarczmy();
   window.scrollTo(0, 0);
 }
 function authSubmit(rejestracja) {
@@ -1105,6 +1113,7 @@ function ekranGry() {
     <button onclick="eksploracja()">🔦 Szaber w ruinach (60 PE, 4 h)</button>
     <button onclick="przyjmijQuest()">📜 Przyjmij zlecenie</button>
     <button onclick="plotki()">🍺 Plotki w spelunie (20 PE)</button>
+    <button onclick="otworzKarczme()">🍻 Karczma „Pod Promiennym Kuflem” (gracze jako postacie)</button>
     <button onclick="widok='handel';render()">⚖ Handel</button>
     <button onclick="praca()">⛏ Prosta praca (60 PE, 4 h)</button>
     <button onclick="leczenieWMiescie()">✚ Klinika (30 gambli)</button>
@@ -1482,6 +1491,228 @@ function ekranPaneluMG() {
   }
   h += '</div>';
   return h;
+}
+
+/* ---------- Karczma: gracze piszą jako swoje postacie ---------- */
+function karczmaNiedostepnaBlad(error) {
+  // Brak tabeli (karczma.sql nieuruchomiony) nie może psuć reszty gry.
+  const msg = String((error && error.message) || '');
+  return (error && (error.code === 'PGRST205' || error.code === '42P01')) ||
+    /tavern_messages|schema cache|does not exist|relation .* does not exist/i.test(msg);
+}
+function uruchomPollingKarczmy() {
+  if (karczmaTimer) return;
+  karczmaTimer = setInterval(() => {
+    if (widok === 'karczma') pobierzKarczme(true);
+    else zatrzymajPollingKarczmy();
+  }, 5000);
+}
+function zatrzymajPollingKarczmy() {
+  if (karczmaTimer) { clearInterval(karczmaTimer); karczmaTimer = null; }
+}
+function przewinKarczme() {
+  const el = document.getElementById('karczma-lista');
+  if (el) el.scrollTop = el.scrollHeight;
+}
+async function otworzKarczme() {
+  widok = 'karczma';
+  karczma.komunikat = '';
+  render();
+  await pobierzKarczme(false);
+}
+async function pobierzKarczme(cicho) {
+  if (!sb || !uzytkownik) return;
+  if (!cicho) { karczma.ladowanie = true; odswiezListeKarczmy(); }
+  const { data, error } = await sb.from('tavern_messages')
+    .select('id,user_id,character_id,character_name,body,created_at,xp_awarded')
+    .order('created_at', { ascending: false })
+    .limit(100);
+  karczma.ladowanie = false;
+  if (error) {
+    if (karczmaNiedostepnaBlad(error)) {
+      karczma.niedostepna = true;
+      karczma.wiadomosci = [];
+    } else if (!cicho) {
+      karczma.komunikat = 'Nie udało się pobrać wiadomości karczmy: ' + error.message;
+    }
+  } else {
+    karczma.niedostepna = false;
+    karczma.wiadomosci = (data || []).slice().reverse(); // najstarsze u góry
+  }
+  if (widok === 'karczma') {
+    // Przy pollingu podmieniamy tylko listę, żeby nie kasować pisanego tekstu.
+    const lista = document.getElementById('karczma-lista');
+    if (cicho && lista && !karczma.niedostepna) {
+      const przyDole = lista.scrollHeight - lista.scrollTop - lista.clientHeight < 80;
+      lista.innerHTML = wiadomosciKarczmyHTML();
+      if (przyDole) przewinKarczme();
+    } else {
+      render();
+    }
+  }
+}
+function odswiezListeKarczmy() {
+  const lista = document.getElementById('karczma-lista');
+  if (lista) lista.innerHTML = wiadomosciKarczmyHTML();
+  const kom = document.getElementById('karczma-komunikat');
+  if (kom) kom.textContent = karczma.komunikat || '';
+}
+function wiadomosciKarczmyHTML() {
+  if (karczma.ladowanie && !karczma.wiadomosci.length) {
+    return '<p class="muted">Karczmarz wyciera kufle… ładowanie wiadomości.</p>';
+  }
+  if (!karczma.wiadomosci.length) {
+    return '<p class="muted">Cisza przy stołach. Bądź pierwszą postacią, która coś powie.</p>';
+  }
+  return karczma.wiadomosci.map(w => {
+    const wlasna = uzytkownik && w.user_id === uzytkownik.id;
+    const czas = new Date(w.created_at).toLocaleString('pl-PL',
+      { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+    let h = `<div class="karczma-wiadomosc${wlasna ? ' wlasna' : ''}">
+      <p class="karczma-naglowek"><b>${esc(w.character_name)}</b>
+      <span class="small muted">${esc(czas)}</span>
+      ${w.xp_awarded > 0 ? `<span class="tag karczma-xp">+${w.xp_awarded} XP od MG</span>` : ''}</p>
+      <p class="karczma-tresc">${esc(w.body).replace(/\n/g, '<br>')}</p>`;
+    if (czyAdmin) {
+      h += `<div class="karczma-akcje-mg">
+        <span class="small muted">Nagroda MG:</span>
+        <button class="small" onclick="karczmaNagrodzXP('${w.id}',5)">+5 XP</button>
+        <button class="small" onclick="karczmaNagrodzXP('${w.id}',10)">+10 XP</button>
+        <button class="small" onclick="karczmaNagrodzXP('${w.id}',25)">+25 XP</button>
+        <span><input id="karczma-xp-${w.id}" type="number" min="1" max="500" placeholder="inna kwota" aria-label="Własna kwota XP">
+        <button class="small" onclick="karczmaNagrodzXP('${w.id}',0)">Przyznaj XP</button></span>
+        <button class="small danger" onclick="karczmaUsunWiadomosc('${w.id}')">Usuń (moderacja)</button>
+      </div>`;
+    } else if (wlasna) {
+      h += `<div class="karczma-akcje-mg">
+        <button class="small danger" onclick="karczmaUsunWiadomosc('${w.id}')">Usuń swoją wiadomość</button>
+      </div>`;
+    }
+    return h + '</div>';
+  }).join('');
+}
+function ekranKarczmy() {
+  let h = hero('Karczma „Pod Promiennym Kuflem”',
+    'Tu postacie graczy piją, plotkują i opowiadają o pustkowiach. Mistrz Gry nagradza dobre akcje punktami XP.',
+    'img/08_droga_przez_ruiny.jpg');
+  if (!uzytkownik) {
+    return h + '<div class="panel"><p>Zaloguj się, aby wejść do karczmy.</p></div>';
+  }
+  if (karczma.niedostepna) {
+    return h + `<div class="panel"><h2>Karczma nie jest jeszcze otwarta</h2>
+      <p>Karczmarz jeszcze nie odryglował drzwi — właściciel gry musi uruchomić
+      plik <span class="kbd">supabase/karczma.sql</span> w SQL Editorze Supabase.
+      Reszta gry działa normalnie.</p>
+      <button onclick="widok='gra';render()">Wróć do gry</button></div>`;
+  }
+  const maPostac = !!(G && G.postac && aktywnaPostacId);
+  const zywa = maPostac && G.postac.pz > 0;
+  if (!maPostac && !czyAdmin) {
+    return h + `<div class="panel"><h2>Wybierz postać</h2>
+      <p>W karczmie pisze się jako postać. Wybierz najpierw postać z listy,
+      a potem wróć tu przyciskiem Karczma.</p>
+      <button class="primary" onclick="widok='postacie';render()">Moje postacie</button></div>`;
+  }
+  h += `<div class="panel">
+    <p class="muted">Piszesz jako <b>${maPostac ? esc(G.postac.imie) : 'Mistrz Gry (bez aktywnej postaci)'}</b>.
+    Mów w klimacie: co robi i mówi Twoja postać, nie Ty. Dobre akcje MG może nagrodzić XP.</p>
+    <p id="karczma-komunikat" style="color:var(--accent)">${esc(karczma.komunikat || '')}</p>
+    <div id="karczma-lista" class="karczma-lista">${wiadomosciKarczmyHTML()}</div>`;
+  if (zywa) {
+    h += `<label>Twoja postać mówi / robi:
+      <textarea id="karczma-tresc" rows="3" maxlength="1000"
+        placeholder="np. *stawia kufel na stole* Słyszeliście, co szwenda się pod Warszawą?"
+        onkeydown="karczmaEnter(event)" oninput="karczmaLicznik()"></textarea></label>
+      <p class="small muted"><span id="karczma-licznik">0</span>/1000 znaków · Enter wysyła, Shift+Enter nowa linia</p>
+      <button class="primary" onclick="karczmaWyslij()">Powiedz w karczmie</button>`;
+  } else if (maPostac && !zywa) {
+    h += '<p class="muted">Martwa postać nie może już mówić w karczmie. ☠</p>';
+  } else {
+    h += '<p class="muted">Jako Mistrz Gry możesz nagradzać XP i moderować. Aby pisać, wybierz swoją postać.</p>';
+  }
+  h += `<button onclick="pobierzKarczme(false)">Odśwież</button>
+    ${maPostac ? '<button onclick="widok=\'gra\';render()">Wróć do gry</button>' : '<button onclick="widok=\'postacie\';render()">Moje postacie</button>'}
+    </div>`;
+  return h;
+}
+function karczmaLicznik() {
+  const el = document.getElementById('karczma-tresc');
+  const licznik = document.getElementById('karczma-licznik');
+  if (el && licznik) licznik.textContent = el.value.length;
+}
+function karczmaEnter(event) {
+  if (event.key === 'Enter' && !event.shiftKey) {
+    event.preventDefault();
+    karczmaWyslij();
+  }
+}
+async function karczmaWyslij() {
+  const el = document.getElementById('karczma-tresc');
+  const tresc = el ? el.value.trim() : '';
+  if (!tresc) return;
+  if (!G || !G.postac || !aktywnaPostacId) {
+    karczma.komunikat = 'Wybierz najpierw postać — w karczmie pisze się jako postać.';
+    odswiezListeKarczmy(); return;
+  }
+  if (tresc.length > 1000) { alert('Wiadomość może mieć maks. 1000 znaków.'); return; }
+  const { error } = await sb.from('tavern_messages').insert({
+    user_id: uzytkownik.id,
+    character_id: aktywnaPostacId,
+    character_name: G.postac.imie,
+    body: tresc
+  });
+  if (error) {
+    if (karczmaNiedostepnaBlad(error)) { karczma.niedostepna = true; render(); return; }
+    karczma.komunikat = 'Nie udało się wysłać: ' + error.message;
+    odswiezListeKarczmy(); return;
+  }
+  if (el) el.value = '';
+  karczmaLicznik();
+  karczma.komunikat = '';
+  await pobierzKarczme(true);
+  przewinKarczme();
+}
+async function karczmaNagrodzXP(id, kwota) {
+  if (!czyAdmin) return;
+  let ile = kwota;
+  if (!ile) {
+    const el = document.getElementById('karczma-xp-' + id);
+    ile = el ? parseInt(el.value, 10) : NaN;
+  }
+  if (!Number.isFinite(ile) || ile < 1 || ile > 500) {
+    alert('Podaj kwotę XP od 1 do 500.'); return;
+  }
+  const w = karczma.wiadomosci.find(x => x.id === id);
+  if (!confirm(`Przyznać +${ile} XP postaci „${w ? w.character_name : '?'}” za tę akcję w karczmie?`)) return;
+  const { data, error } = await sb.rpc('award_tavern_xp', { message_id: id, amount: ile });
+  if (error) {
+    karczma.komunikat = 'Nie udało się przyznać XP: ' + error.message;
+    odswiezListeKarczmy(); return;
+  }
+  const wynik = Array.isArray(data) ? data[0] : data;
+  karczma.komunikat = `+${ile} XP dla postaci „${wynik && wynik.character_name ? wynik.character_name : (w ? w.character_name : '')}”` +
+    (wynik && wynik.xp !== undefined ? ` — razem ${wynik.xp} XP, poziom ${wynik.poziom}${wynik.poziom_wzrost ? ' (awans!)' : ''}.` : '.');
+  // MG nagrodził własną aktywną postać — zsynchronizuj stan gry z bazą.
+  if (w && aktywnaPostacId && w.character_id === aktywnaPostacId) {
+    const { data: wiersz } = await sb.from('characters')
+      .select('id,name,data,created_at,updated_at').eq('id', aktywnaPostacId).single();
+    if (wiersz && wiersz.data && wiersz.data.postac) G = wiersz.data;
+    await pobierzPostacie();
+  }
+  await pobierzKarczme(true);
+  odswiezListeKarczmy();
+}
+async function karczmaUsunWiadomosc(id) {
+  const w = karczma.wiadomosci.find(x => x.id === id);
+  if (!confirm(`Usunąć wiadomość postaci „${w ? w.character_name : '?'}” z karczmy?`)) return;
+  const { error } = await sb.from('tavern_messages').delete().eq('id', id);
+  if (error) {
+    karczma.komunikat = 'Nie udało się usunąć wiadomości: ' + error.message;
+    odswiezListeKarczmy(); return;
+  }
+  karczma.komunikat = 'Wiadomość usunięta.';
+  await pobierzKarczme(true);
+  odswiezListeKarczmy();
 }
 
 /* ---------- start ---------- */

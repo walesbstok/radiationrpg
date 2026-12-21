@@ -63,7 +63,6 @@ img.loc{width:100%;border-radius:var(--radius);border:1px solid var(--line);max-
 .quest{border-left:4px solid var(--accent);padding-left:10px;margin:10px 0}
 .kbd{font-family:ui-monospace,monospace;background:#0d100b;padding:1px 6px;border-radius:6px}
 footer{color:var(--muted);font-size:.85rem;margin-top:24px;text-align:center}
-</style>
 
 .ogloszenie{border-color:var(--accent);background:linear-gradient(180deg,#2b2f1c,var(--panel))}
 .mg-postac{border-top:1px solid var(--line);padding:10px 0}
@@ -74,3 +73,14 @@ footer{color:var(--muted);font-size:.85rem;margin-top:24px;text-align:center}
 pre.json{white-space:pre-wrap;word-break:break-word;font-size:.78rem;max-height:340px;overflow:auto;
   background:#0d100b;border:1px solid var(--line);border-radius:10px;padding:10px}
 textarea{resize:vertical;font-family:inherit}
+
+.karczma-lista{background:#0d100b;border:1px solid var(--line);border-radius:var(--radius);
+  padding:12px;max-height:55vh;overflow:auto;margin:10px 0}
+.karczma-wiadomosc{border-bottom:1px dashed #26301e;padding:8px 6px;margin:0}
+.karczma-wiadomosc.wlasna{background:rgba(245,197,66,.07);border-radius:8px}
+.karczma-naglowek{margin:0 0 2px}
+.karczma-naglowek b{color:var(--accent)}
+.karczma-tresc{margin:0;white-space:normal;word-break:break-word}
+.karczma-xp{color:var(--accent);border-color:var(--accent);font-weight:700}
+.karczma-akcje-mg{display:flex;flex-wrap:wrap;gap:4px;align-items:center;margin-top:6px}
+.karczma-akcje-mg input[type=number]{width:110px;margin:0;padding:7px}

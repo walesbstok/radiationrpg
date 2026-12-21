@@ -1,6 +1,6 @@
 // Service worker: cache tylko statycznych plików gry.
 // Dane postaci zawsze pobierane są z Supabase (gra online) — nigdy z cache.
-const CACHE = 'radiation-v3';
+const CACHE = 'radiation-v4';
 const PLIKI = [
   '.', 'index.html', 'style.css', 'app.js', 'data.js', 'config.js',
   'manifest.webmanifest', 'images.js'
