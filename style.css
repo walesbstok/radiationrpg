@@ -84,3 +84,13 @@ textarea{resize:vertical;font-family:inherit}
 .karczma-xp{color:var(--accent);border-color:var(--accent);font-weight:700}
 .karczma-akcje-mg{display:flex;flex-wrap:wrap;gap:4px;align-items:center;margin-top:6px}
 .karczma-akcje-mg input[type=number]{width:110px;margin:0;padding:7px}
+
+.kodeks-kategorie{display:flex;flex-wrap:wrap;gap:2px}
+.kodeks-naglowek-kat{margin:18px 2px 6px}
+button.kodeks-wpis{display:block;width:100%;margin:6px 0;padding:12px 14px}
+button.kodeks-wpis span{display:block}
+button.kodeks-wpis span:first-child{font-weight:700;color:var(--accent)}
+.kodeks-czytanie{font-size:1.06rem;line-height:1.75}
+.kodeks-czytanie p{margin:.85em 0}
+.kodeks-nawigacja{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-top:20px;
+  border-top:1px solid var(--line);padding-top:14px}

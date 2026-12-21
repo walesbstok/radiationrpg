@@ -132,6 +132,23 @@ oraz funkcję `award_tavern_xp()` przyznającą XP. Jest idempotentny —
 można go uruchamiać wielokrotnie. Bez niego gra działa normalnie,
 a karczma pokazuje komunikat „Karczma nie jest jeszcze otwarta”.
 
+## Kodeks (Biblioteka)
+
+Po zalogowaniu każdy gracz ma dostęp do **Kodeksu** (przycisk 📚 w górnym pasku,
+na ekranie postaci i w akcjach gry) — opisów i opowiadań z podręcznika finalnego,
+bez mechaniki liczbowej. Kodeks działa też przed wyborem postaci.
+
+- Kategorie: Świat i historia, Regiony i miasta, Frakcje, Ważne postacie,
+  Wierzenia i zjawiska, Bestiariusz, Profesje, Opowiadania (razem 235 wpisów).
+- Wyszukiwarka po tytule i treści (działa też bez polskich znaków),
+  spis treści z zajawkami, czytanie wpisu z nawigacją poprzedni/następny
+  w kategorii.
+- Przeczytane wpisy są oznaczone ✓, a postęp (x/235 i per kategoria)
+  zapisuje się w localStorage przeglądarki — nie na koncie, więc na innym
+  urządzeniu postęp zaczyna się od zera.
+- Treść jest w pliku `biblioteka.js` (generowana z podręcznika); nie wymaga
+  żadnych zmian w Supabase.
+
 ## Test lokalny
 
 ```bash
@@ -164,6 +181,7 @@ do serwera” zamiast błędu.
 |---|---|
 | `index.html` | strona gry |
 | `config.js` | adres i publiczny klucz Supabase (do uzupełnienia) |
+| `biblioteka.js` | Kodeks: opisy i opowiadania z podręcznika (235 wpisów) |
 | `data.js` | dane gry z podręcznika (profesje, pakiety, lokacje, stwory, przedmioty) |
 | `app.js` | logika gry, ekrany, auth, zapis do Supabase |
 | `style.css` | wygląd (mobile-first, ciemny klimat) |

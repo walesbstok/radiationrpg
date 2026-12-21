@@ -41,6 +41,7 @@ let najnowszeOgloszenie = null;
 let panelMG = { gracze: [], postacie: [], ogloszenia: [], wybrana: null, komunikat: '', ladowanie: false };
 let karczma = { wiadomosci: [], ladowanie: false, niedostepna: false, komunikat: '' };
 let karczmaTimer = null; // polling nowych wiadomości, gdy ekran karczmy otwarty
+let biblioteka = { kategoria: null, wpisId: null, szukaj: '' }; // Kodeks: wybrana kategoria/wpis, fraza
 let zapisWToku = false, zapisZaplanowany = null, ostatniZapis = '';
 
 function nowyStan() {
@@ -907,6 +908,85 @@ function importujZapis(plik) {
   reader.readAsText(plik);
 }
 
+
+/* ---------- Biblioteka / Kodeks (opisy i opowiadania z podręcznika) ---------- */
+const BIBLIOTEKA_KEY = 'radiation-kodeks-przeczytane-v1';
+function kodeksWpisy() { return (window.BIBLIOTEKA && window.BIBLIOTEKA.wpisy) || []; }
+function kodeksKategorie() { return (window.BIBLIOTEKA && window.BIBLIOTEKA.kategorie) || []; }
+function kodeksPrzeczytane() {
+  try { return new Set(JSON.parse(localStorage.getItem(BIBLIOTEKA_KEY) || '[]')); }
+  catch (e) { return new Set(); }
+}
+function kodeksOznaczPrzeczytany(id) {
+  const s = kodeksPrzeczytane(); s.add(id);
+  try { localStorage.setItem(BIBLIOTEKA_KEY, JSON.stringify([...s])); } catch (e) { /* brak miejsca */ }
+}
+function otworzBiblioteke() { biblioteka.wpisId = null; widok = 'biblioteka'; render(); }
+function kodeksKategoria(id) { biblioteka.kategoria = id; biblioteka.wpisId = null; render(); }
+function kodeksSzukaj(fraza) { biblioteka.szukaj = fraza; biblioteka.wpisId = null; render();
+  const inp = document.getElementById('kodeks-szukaj');
+  if (inp) { inp.focus(); inp.setSelectionRange(inp.value.length, inp.value.length); } }
+function kodeksOtworz(id) { biblioteka.wpisId = id; kodeksOznaczPrzeczytany(id); render(); }
+function kodeksNormalizuj(s) {
+  return String(s).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/ł/g, 'l');
+}
+function kodeksFiltrowane() {
+  const fraza = kodeksNormalizuj(biblioteka.szukaj.trim());
+  return kodeksWpisy().filter(w =>
+    (!biblioteka.kategoria || w.kategoria === biblioteka.kategoria) &&
+    (!fraza || kodeksNormalizuj(w.tytul + ' ' + w.tresc.join(' ') + ' ' + (w.tagi || []).join(' ')).includes(fraza)));
+}
+function ekranBiblioteki() {
+  const wpisy = kodeksWpisy(), przeczytane = kodeksPrzeczytane();
+  let h = hero('Kodeks', 'Opisy świata, frakcji, miast i stworów oraz opowiadania z podręcznika Radiation.', 'img/01_mapa_swiata_radiation.jpg');
+  if (!wpisy.length) return h + '<div class="panel"><p>Biblioteka nie jest jeszcze dostępna.</p></div>';
+  const wpis = biblioteka.wpisId ? wpisy.find(w => w.id === biblioteka.wpisId) : null;
+  if (wpis) {
+    const kat = kodeksKategorie().find(k => k.id === wpis.kategoria) || {};
+    const wKat = wpisy.filter(w => w.kategoria === wpis.kategoria);
+    const idx = wKat.findIndex(w => w.id === wpis.id);
+    const poprz = wKat[idx - 1], nast = wKat[idx + 1];
+    h += `<div class="panel kodeks-czytanie">
+      <p class="small muted">${esc(kat.ikona || '')} ${esc(kat.nazwa || '')} · wpis ${idx + 1}/${wKat.length}${wpis.tagi && wpis.tagi.length ? ' · ' + wpis.tagi.map(esc).join(', ') : ''}</p>
+      <h2>${esc(wpis.tytul)}</h2>
+      ${wpis.tresc.map(p => `<p>${esc(p).replace(/\n/g, '<br>')}</p>`).join('')}
+      <div class="kodeks-nawigacja">
+        ${poprz ? `<button onclick="kodeksOtworz('${poprz.id}')">← ${esc(poprz.tytul)}</button>` : '<span></span>'}
+        <button onclick="biblioteka.wpisId=null;render()">Spis treści</button>
+        ${nast ? `<button onclick="kodeksOtworz('${nast.id}')">${esc(nast.tytul)} →</button>` : '<span></span>'}
+      </div></div>`;
+    return h;
+  }
+  const lista = kodeksFiltrowane();
+  h += `<div class="panel">
+    <p class="muted">Przeczytane: <b>${wpisy.filter(w => przeczytane.has(w.id)).length}/${wpisy.length}</b> wpisów.
+    Postęp czytania zapisuje się w tej przeglądarce.</p>
+    <input id="kodeks-szukaj" type="search" placeholder="Szukaj w Kodeksie (np. Wrocław, mutant, Provider)…"
+      value="${esc(biblioteka.szukaj)}" oninput="kodeksSzukaj(this.value)">
+    <div class="kodeks-kategorie">
+      <button class="small ${!biblioteka.kategoria ? 'primary' : ''}" onclick="kodeksKategoria(null)">Wszystkie (${wpisy.length})</button>
+      ${kodeksKategorie().map(k => {
+        const wKat = wpisy.filter(w => w.kategoria === k.id);
+        const przec = wKat.filter(w => przeczytane.has(w.id)).length;
+        return `<button class="small ${biblioteka.kategoria === k.id ? 'primary' : ''}" onclick="kodeksKategoria('${k.id}')">${esc(k.ikona)} ${esc(k.nazwa)} (${przec}/${wKat.length})</button>`;
+      }).join('')}
+    </div></div>`;
+  if (!lista.length) h += '<div class="panel"><p>Nie znaleziono wpisów dla tej frazy.</p></div>';
+  let ostatniaKat = null;
+  for (const w of lista) {
+    if (!biblioteka.kategoria && w.kategoria !== ostatniaKat) {
+      ostatniaKat = w.kategoria;
+      const kat = kodeksKategorie().find(k => k.id === ostatniaKat) || {};
+      h += `<h3 class="kodeks-naglowek-kat">${esc(kat.ikona || '')} ${esc(kat.nazwa || '')}</h3>`;
+    }
+    const przec = przeczytane.has(w.id);
+    h += `<button class="kodeks-wpis" onclick="kodeksOtworz('${w.id}')">
+      <span>${przec ? '✓' : '•'} ${esc(w.tytul)}</span>
+      <span class="small muted">${esc(w.tresc[0].slice(0, 110))}…</span></button>`;
+  }
+  return h;
+}
+
 /* ---------- renderowanie ekranów ---------- */
 function hero(tytul, podtytul, img) {
   return `<div class="hero"><img src="${(window.RADIATION_IMG||{})[img||'img/07_ruiny_miasta.jpg']||img||'img/07_ruiny_miasta.jpg'}" alt="">
@@ -920,6 +1000,7 @@ function topbar() {
     <span>
       ${G && G.postac ? '<button class="small" onclick="zapiszDoBazy(true)">Zapisz</button>' : ''}
       ${(G && G.postac) || czyAdmin ? '<button class="small" onclick="otworzKarczme()">🍺 Karczma</button>' : ''}
+      <button class="small" onclick="otworzBiblioteke()">📚 Kodeks</button>
       ${czyAdmin ? '<button class="small" onclick="otworzPanelMG()">☢ Panel Mistrza Gry</button>' : ''}
       <button class="small" onclick="widok=\'postacie\';render()">Postacie</button>
       <button class="small" onclick="wyloguj()">Wyloguj</button>
@@ -980,6 +1061,7 @@ function render() {
     html += `<div class="panel">
       <button class="primary" ${postacieKonta.length >= 3 ? 'disabled' : ''} onclick="nowyKreator()">+ Nowa postać</button>
       ${postacieKonta.length >= 3 ? '<p class="small muted">Masz już 3 postacie — to maksimum na konto. Usuń jedną, aby utworzyć nową.</p>' : ''}
+      <button onclick="otworzBiblioteke()">📚 Kodeks — opisy i opowiadania ze świata Radiation</button>
       ${czyAdmin ? '<button onclick="otworzPanelMG()">☢ Panel Mistrza Gry</button>' : ''}
       </div>`;
   }
@@ -992,6 +1074,7 @@ function render() {
   else if (widok === 'koniec') html += ekranKonca();
   else if (widok === 'panel-mg') html += ekranPaneluMG();
   else if (widok === 'karczma') html += ekranKarczmy();
+  else if (widok === 'biblioteka') html += ekranBiblioteki();
   html += '<footer>Radiation — gra fanowska na podstawie podręcznika gry. Mechanika SUZI, testy k100.</footer>';
   $app.innerHTML = html;
   if (widok === 'karczma') { uruchomPollingKarczmy(); przewinKarczme(); }
@@ -1119,6 +1202,7 @@ function ekranGry() {
     <button onclick="leczenieWMiescie()">✚ Klinika (30 gambli)</button>
     <button onclick="sen()">🌙 Sen do rana (regeneracja)</button>
     <button onclick="widok='postac';render()">🎒 Postać i ekwipunek</button>
+    <button onclick="otworzBiblioteke()">📚 Kodeks — opisy i opowiadania</button>
     <button onclick="zdarzenieLosowe(false);zapisz();render()">☢ Wyjdź poza mury (ryzyko)</button>
   </div></div>`;
   h += dziennikHTML();
