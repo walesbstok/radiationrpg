@@ -232,3 +232,61 @@ button.kodeks-wpis span:first-child{font-weight:700;font-size:1.05rem}
 .wiecej-lista button{margin:0;justify-content:flex-start;min-height:60px;font-size:1.05rem;
   border-radius:14px;box-shadow:var(--shadow)}
 .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
+
+/* ---------- responsywność: małe ekrany, długie nazwy, safe-area ---------- */
+html,body{overflow-x:clip}
+img,svg,video{max-width:100%}
+#app{padding-bottom:calc(110px + env(safe-area-inset-bottom))}
+.hud{padding-top:calc(10px + env(safe-area-inset-top))}
+.hud-who>div{min-width:0}
+.hud-sub{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.hud-top{flex-wrap:nowrap}.hud-who{flex:1 1 auto}
+.bottomnav{width:100%}
+.bottomnav button{min-width:0}
+.bottomnav button .ic{max-width:100%}
+.panel,.quest,.wiersz,.kafelek,.slot,.citycard{overflow-wrap:break-word}
+button,.btn{max-width:100%;overflow-wrap:break-word}
+.wiersz{flex-wrap:wrap}
+.wiersz .info{flex:1 1 180px}
+.mg-akcje select{max-width:100%}
+table{display:block;overflow-x:auto;-webkit-overflow-scrolling:touch}
+.stats{grid-template-columns:repeat(auto-fit,minmax(min(108px,100%),1fr))}
+.grid{grid-template-columns:repeat(auto-fit,minmax(min(150px,100%),1fr))}
+.plecak-siatka{grid-template-columns:repeat(auto-fill,minmax(min(160px,100%),1fr))}
+.hero .cap h1{font-size:clamp(1.35rem,7vw,2rem)}
+.citycard .city{font-size:clamp(1.45rem,6vw,1.9rem)}
+input,select,textarea{max-width:100%}
+@media(max-width:480px){
+  #app{padding-left:10px;padding-right:10px}
+  .hud{margin-left:-10px;margin-right:-10px;padding-left:10px;padding-right:10px}
+  .panel{padding:13px}
+  .hud-bars{gap:6px}
+  .hud-avatar{width:38px;height:38px;font-size:18px}
+  .bottomnav button{font-size:.74rem}
+  .bottomnav button .ic{padding:1px 9px;font-size:1.22rem}
+  .karczma-wiadomosc{margin-right:8px}
+  .karczma-wiadomosc.wlasna{margin-left:8px}
+  .walka-akcje{gap:8px}
+  th,td{padding:8px 4px}
+}
+@media(min-width:1024px){#app{max-width:860px}.bottomnav-in{max-width:860px}}
+
+/* ---------- okienko instalacji PWA ---------- */
+.pwa-tlo{position:fixed;inset:0;z-index:60;background:rgba(42,38,32,.45);
+  display:flex;align-items:flex-end;justify-content:center;
+  padding:14px 14px calc(14px + env(safe-area-inset-bottom))}
+.pwa-karta{position:relative;background:var(--panel);border:1px solid var(--line);
+  border-radius:20px;box-shadow:0 16px 40px rgba(60,50,25,.35);
+  max-width:440px;width:100%;padding:22px 20px 18px;text-align:center}
+.pwa-ikona{width:58px;height:58px;margin:0 auto 6px;border-radius:16px;color:#fff;
+  background:linear-gradient(145deg,#7a8b5a,#4c5a36);font-size:30px;
+  display:flex;align-items:center;justify-content:center}
+.pwa-karta h2{margin:.2em 0}
+.pwa-x{position:absolute;top:8px;right:8px;margin:0;min-width:44px;min-height:44px;
+  border:none;background:none;font-size:1.05rem;color:var(--muted)}
+.pwa-check{display:flex;align-items:center;justify-content:center;gap:10px;
+  margin:14px 0 4px;font-weight:600;cursor:pointer;min-height:44px}
+.pwa-check input{width:22px;height:22px;min-height:0;margin:0;flex:none;accent-color:var(--accent2)}
+.pwa-akcje{display:flex;gap:10px;justify-content:center;flex-wrap:wrap;margin-top:10px}
+.pwa-akcje button{margin:0;flex:1 1 140px;min-height:52px}
+@media(min-width:640px){.pwa-tlo{align-items:center}}

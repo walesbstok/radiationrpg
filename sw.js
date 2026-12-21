@@ -1,9 +1,10 @@
 // Service worker: cache tylko statycznych plików gry.
 // Dane postaci zawsze pobierane są z Supabase (gra online) — nigdy z cache.
-const CACHE = 'radiation-v8';
+const CACHE = 'radiation-v9';
 const PLIKI = [
   '.', 'index.html', 'style.css', 'app.js', 'data.js', 'config.js',
-  'manifest.webmanifest', 'images.js', 'biblioteka.js'
+  'manifest.webmanifest', 'images.js', 'biblioteka.js', 'pwa.js',
+  'icons/icon.svg', 'icons/icon.svg'
 ];
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(PLIKI)).then(() => self.skipWaiting()));

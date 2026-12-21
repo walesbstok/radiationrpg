@@ -876,13 +876,15 @@ async function inicjujSupabase() {
     if (uzytkownik) {
       await pobierzPostacie(); await sprawdzAdmina(); await pobierzOgloszenie();
       if (widok === 'logowanie' || widok === 'rejestracja' || widok === 'start') widok = 'postacie';
+      if (window.PWAInstalacja) window.PWAInstalacja.sprawdzPoZalogowaniu();
     } else {
       postacieKonta = []; aktywnaPostacId = null; G = null;
       czyAdmin = false; najnowszeOgloszenie = null; widok = 'logowanie';
     }
     render();
   });
-  if (uzytkownik) { await pobierzPostacie(); await sprawdzAdmina(); await pobierzOgloszenie(); widok = 'postacie'; }
+  if (uzytkownik) { await pobierzPostacie(); await sprawdzAdmina(); await pobierzOgloszenie(); widok = 'postacie';
+    if (window.PWAInstalacja) window.PWAInstalacja.sprawdzPoZalogowaniu(); }
   else widok = 'logowanie';
   render();
 }
