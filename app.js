@@ -1139,19 +1139,64 @@ function hero(tytul, podtytul, img) {
   return `<div class="hero"><img src="${(window.RADIATION_IMG||{})[img||'img/07_ruiny_miasta.jpg']||img||'img/07_ruiny_miasta.jpg'}" alt="">
     <div class="cap"><h1>${tytul}</h1><p class="muted">${podtytul}</p></div></div>`;
 }
-function topbar() {
+function hudHTML() {
   if (!uzytkownik) return '';
-  return `<div class="topbar"><div class="row">
-    <span class="title">☢ RADIATION</span>
-    <span class="small muted">${esc(uzytkownik.email)} · <span id="status-zapisu">${esc(ostatniZapis)}</span></span>
-    <span>
-      ${G && G.postac ? '<button class="small" onclick="zapiszDoBazy(true)">Zapisz</button>' : ''}
-      ${(G && G.postac) || czyAdmin ? '<button class="small" onclick="otworzKarczme()">🍺 Karczma</button>' : ''}
-      <button class="small" onclick="otworzBiblioteke()">📚 Kodeks</button>
-      ${czyAdmin ? '<button class="small" onclick="otworzPanelMG()">☢ Panel Mistrza Gry</button>' : ''}
-      <button class="small" onclick="widok=\'postacie\';render()">Postacie</button>
-      <button class="small" onclick="wyloguj()">Wyloguj</button>
-    </span></div></div>`;
+  if (!G || !G.postac) {
+    return `<div class="hud"><div class="hud-top">
+      <span class="hud-logo"><span class="hud-avatar">☢</span> RADIATION</span>
+      <span class="small muted">${esc(uzytkownik.email)}</span></div></div>`;
+  }
+  const p = G.postac;
+  const pasek = (etykieta, wartosc, proc, klasa) =>
+    `<div>${etykieta}<br><b>${wartosc}</b><div class="bar ${klasa}"><i style="width:${clamp(proc,0,100)}%"></i></div></div>`;
+  return `<div class="hud">
+    <div class="hud-top">
+      <div class="hud-who"><span class="hud-avatar">☢</span>
+        <div><div class="hud-name">${esc(p.imie)}</div>
+        <div class="hud-sub">${esc(p.profesja)} · ${esc(p.pakiet)}</div></div></div>
+      <span class="hud-gamble">◉ ${p.gamble} gambli</span>
+      <span class="hud-lvl">POZ. ${p.poziom}</span>
+    </div>
+    <div class="hud-bars">
+      ${pasek('❤️ Zdrowie', `${p.pz}/${p.pzMax} PŻ`, p.pzMax ? p.pz/p.pzMax*100 : 0, 'hp')}
+      ${pasek('⚡ Energia', `${p.pe}/${p.peMax} PE`, p.peMax ? p.pe/p.peMax*100 : 0, '')}
+      ${pasek('☢ Promieniowanie', `${p.pn} PN`, p.pn, 'rad')}
+    </div></div>`;
+}
+function aktywnaZakladka() {
+  if (['gra','podroz','handel','walka','koniec','tworzenie'].includes(widok)) return 'gra';
+  if (widok === 'postac') return 'postac';
+  if (widok === 'karczma') return 'karczma';
+  if (widok === 'biblioteka') return 'kodeks';
+  return 'wiecej';
+}
+function bottomNavHTML() {
+  if (!uzytkownik) return '';
+  const maPostac = !!(G && G.postac);
+  const zakladki = [
+    ['gra', '☢', 'Gra', maPostac ? "widok=walka?'walka':(G.postac.pz<=0?'koniec':'gra');render()" : "widok='postacie';render()"],
+    ['postac', '🎒', 'Postać', maPostac ? "widok='postac';render()" : "widok='postacie';render()"],
+    ['karczma', '🍺', 'Karczma', 'otworzKarczme()'],
+    ['kodeks', '📚', 'Kodeks', 'otworzBiblioteke()'],
+    ['wiecej', '☰', 'Więcej', "widok='wiecej';render()"]
+  ];
+  const aktywna = aktywnaZakladka();
+  return `<nav class="bottomnav" aria-label="Główna nawigacja"><div class="bottomnav-in">${
+    zakladki.map(([id, ikona, nazwa, akcja]) =>
+      `<button class="${aktywna === id ? 'aktywna' : ''}" ${aktywna === id ? 'aria-current="page"' : ''} onclick="${akcja}"><span class="ic">${ikona}</span>${nazwa}</button>`).join('')
+  }</div></nav>`;
+}
+function ekranWiecej() {
+  let h = `<div class="panel"><h2>☰ Więcej</h2>
+    <p class="muted">Konto: <b>${esc(uzytkownik.email)}</b><br>
+    Status zapisu: <span id="status-zapisu">${esc(ostatniZapis || '—')}</span></p>
+    <div class="wiecej-lista">`;
+  if (czyAdmin) h += `<button onclick="otworzPanelMG()">☢ Panel Mistrza Gry</button>`;
+  h += `<button onclick="widok='postacie';render()">👥 Moje postacie (${postacieKonta.length}/3)</button>`;
+  if (G && G.postac) h += `<button onclick="zapiszDoBazy(true)">💾 Zapisz postać na serwerze</button>`;
+  h += `<button class="danger" onclick="wyloguj()">🚪 Wyloguj się</button>
+    </div></div>`;
+  return h;
 }
 function dziennikHTML() {
   return `<div class="panel"><h3>Dziennik</h3><div class="log">${
@@ -1173,7 +1218,7 @@ function statystykiHTML() {
   </div>`;
 }
 function render() {
-  let html = topbar();
+  let html = hudHTML();
   if (widok === 'brak-serwera') {
     html += hero('Radiation', 'Postapokaliptyczna Polska, rok 2120. Mechanika SUZI, testy k100.', 'img/08_droga_przez_ruiny.jpg') +
     `<div class="panel"><h2>Gra nie jest jeszcze podłączona do serwera</h2>
@@ -1186,7 +1231,7 @@ function render() {
     const rej = widok === 'rejestracja';
     html += hero('Radiation', 'Postapokaliptyczna Polska, rok 2120. Zaloguj się, aby grać swoją postacią.', 'img/08_droga_przez_ruiny.jpg') +
     `<div class="panel"><h2>${rej ? 'Rejestracja' : 'Logowanie'}</h2>
-     ${komunikatAuth ? `<p class="gold" style="color:var(--accent)">${esc(komunikatAuth)}</p>` : ''}
+     ${komunikatAuth ? `<p class="gold">${esc(komunikatAuth)}</p>` : ''}
      <label>Email<input id="auth-email" type="email" autocomplete="email" placeholder="twoj@email.pl"></label>
      <label>Hasło<input id="auth-haslo" type="password" autocomplete="${rej ? 'new-password' : 'current-password'}" placeholder="min. 6 znaków"></label>
      <button class="primary" onclick="authSubmit(${rej})">${rej ? 'Załóż konto' : 'Zaloguj się'}</button>
@@ -1208,8 +1253,6 @@ function render() {
     html += `<div class="panel">
       <button class="primary" ${postacieKonta.length >= 3 ? 'disabled' : ''} onclick="nowyKreator()">+ Nowa postać</button>
       ${postacieKonta.length >= 3 ? '<p class="small muted">Masz już 3 postacie — to maksimum na konto. Usuń jedną, aby utworzyć nową.</p>' : ''}
-      <button onclick="otworzBiblioteke()">📚 Kodeks — opisy i opowiadania ze świata Radiation</button>
-      ${czyAdmin ? '<button onclick="otworzPanelMG()">☢ Panel Mistrza Gry</button>' : ''}
       </div>`;
   }
   else if (widok === 'tworzenie') html += ekranTworzenia();
@@ -1222,7 +1265,9 @@ function render() {
   else if (widok === 'panel-mg') html += ekranPaneluMG();
   else if (widok === 'karczma') html += ekranKarczmy();
   else if (widok === 'biblioteka') html += ekranBiblioteki();
+  else if (widok === 'wiecej') html += ekranWiecej();
   html += '<footer>Radiation — gra fanowska na podstawie podręcznika gry. Mechanika SUZI, testy k100.</footer>';
+  html += bottomNavHTML();
   $app.innerHTML = html;
   if (widok === 'karczma') { uruchomPollingKarczmy(); przewinKarczme(); }
   else zatrzymajPollingKarczmy();
@@ -1326,96 +1371,102 @@ function zmienBonus(nazwa, delta) {
 
 function ekranGry() {
   const p = G.postac; const loc = lokacja(G.lokacja);
-  let h = `<div class="hero"><img src="${(window.RADIATION_IMG||{})['img/07_ruiny_miasta.jpg']||'img/07_ruiny_miasta.jpg'}" alt="">
-    <div class="cap"><h1 style="font-size:1.5rem">${esc(loc.nazwa)}</h1>
-    <p class="muted">Dzień ${G.dzien}, ${String(G.godzina).padStart(2,'0')}:00 · pogoda: ${esc(G.pogoda)} · populacja: ${loc.pop}</p></div></div>`;
+  let h = `<div class="citycard">
+    <div class="loc">Dzień ${G.dzien} · ${String(G.godzina).padStart(2,'0')}:00 · pogoda: ${esc(G.pogoda)}</div>
+    <div class="city">${esc(loc.nazwa)}</div>
+    <p>${esc(loc.opis)}</p>
+    <div class="meta"><span>◉ ${p.gamble} gambli</span><span>Reputacja: ${reputacja(G.lokacja)}</span><span>Populacja: ${loc.pop}</span></div>
+  </div>`;
   h += ogloszenieHTML();
-  h += `<div class="panel"><p>${esc(loc.opis)}</p>
-    <p class="muted"><b>${esc(p.imie)}</b> — ${esc(p.profesja)}, pakiet ${esc(p.pakiet)}${p.choroba ? ' · choroba: ' + esc(p.choroba) : ''}${p.mutacje.length ? ' · mutacje: ' + p.mutacje.map(esc).join(', ') : ''}</p>
-    ${statystykiHTML()}</div>`;
-  if (G.questy.length) {
-    h += `<div class="panel"><h3>Aktywne zlecenia</h3>` + G.questy.map((q, i) =>
-      `<div class="quest"><p>${esc(q.opis)}<br><span class="small muted">Nagroda: ${q.nagroda} gambli, ${q.xp} XP · cel: ${esc(lokacja(q.cel).nazwa)}</span></p>
-       <button class="small primary" onclick="wykonajQuest(${i})">Wykonaj zlecenie</button></div>`).join('') + `</div>`;
+  if (p.choroba || p.mutacje.length) {
+    h += `<div class="panel"><p class="muted" style="margin:0">${p.choroba ? '🤒 Choroba: ' + esc(p.choroba) + ' — pamiętaj o lekach. ' : ''}${p.mutacje.length ? '🧬 Mutacje: ' + p.mutacje.map(esc).join(', ') : ''}</p></div>`;
   }
+  if (G.questy.length) {
+    h += `<div class="panel"><h3>📜 Aktywne zlecenia</h3>` + G.questy.map((q, i) =>
+      `<div class="quest"><div class="q1">Zlecenie</div><p style="margin:.2em 0">${esc(q.opis)}<br><span class="small muted">Nagroda: ${q.nagroda} gambli, ${q.xp} XP · cel: ${esc(lokacja(q.cel).nazwa)}</span></p>
+       <button class="primary" onclick="wykonajQuest(${i})">Wykonaj zlecenie</button></div>`).join('') + `</div>`;
+  }
+  const akcja = (ikona, nazwa, opis, onclick, glowna) =>
+    `<button class="${glowna ? 'glowna' : ''}" onclick="${onclick}"><span class="ic">${ikona}</span><b>${nazwa}</b><small>${opis}</small></button>`;
   h += `<div class="panel"><h3>Co robisz?</h3><div class="actions">
-    <button onclick="widok='podroz';render()">🧭 Podróż do innego miasta</button>
-    <button onclick="eksploracja()">🔦 Szaber w ruinach (60 PE, 4 h)</button>
-    <button onclick="przyjmijQuest()">📜 Przyjmij zlecenie</button>
-    <button onclick="plotki()">🍺 Plotki w spelunie (20 PE)</button>
-    <button onclick="otworzKarczme()">🍻 Karczma „Pod Promiennym Kuflem” (gracze jako postacie)</button>
-    <button onclick="widok='handel';render()">⚖ Handel</button>
-    <button onclick="praca()">⛏ Prosta praca (60 PE, 4 h)</button>
-    <button onclick="leczenieWMiescie()">✚ Klinika (30 gambli)</button>
-    <button onclick="sen()">🌙 Sen do rana (regeneracja)</button>
-    <button onclick="widok='postac';render()">🎒 Postać i ekwipunek</button>
-    <button onclick="otworzBiblioteke()">📚 Kodeks — opisy i opowiadania</button>
-    <button onclick="zdarzenieLosowe(false);zapisz();render()">☢ Wyjdź poza mury (ryzyko)</button>
+    ${akcja('🧭','Podróż','inne miasta',"widok='podroz';render()",true)}
+    ${akcja('🔦','Szaber','ruiny · 60 PE · 4 h','eksploracja()',true)}
+    ${akcja('📜','Zlecenia','tablica ogłoszeń','przyjmijQuest()',true)}
+    ${akcja('⚖️','Handel','kup / sprzedaj',"widok='handel';render()")}
+    ${akcja('🍺','Plotki','speluna · 20 PE','plotki()')}
+    ${akcja('⛏️','Praca','60 PE · 4 h','praca()')}
+    ${akcja('✚','Klinika','leczenie · 30 gambli','leczenieWMiescie()')}
+    ${akcja('🌙','Sen','regeneracja do rana','sen()')}
+    ${akcja('☢️','Poza mury','ryzyko i łupy','zdarzenieLosowe(false);zapisz();render()')}
   </div></div>`;
   h += dziennikHTML();
   return h;
 }
 function ekranPodrozy() {
   const p = G.postac;
-  let h = `<div class="panel"><h2>Podróż</h2>
+  let h = `<div class="panel"><h2>🧭 Podróż</h2>
     <p class="muted">Pieszo ${predkoscMarszu()} km/h (WYT ${p.cechy.WYT}). Koszt: 10 PE za godzinę marszu. Energia: ${p.pe}/${p.peMax} PE.</p>
     <img class="loc" src="${(window.RADIATION_IMG||{})['img/01_mapa_swiata_radiation.jpg']||'img/01_mapa_swiata_radiation.jpg'}" alt="Mapa świata Radiation">
-    <table><tr><th>Cel</th><th>Odległość</th><th>Czas</th><th></th></tr>`;
+    <div class="wiersze">`;
   for (const loc of DATA.lokacje) {
     if (loc.id === G.lokacja) continue;
     const km = odleglosc(G.lokacja, loc.id);
     const godz = Math.max(2, Math.round(km / predkoscMarszu()));
-    h += `<tr><td><b>${esc(loc.nazwa)}</b><br><span class="small muted">${esc(loc.opis)}</span></td>
-      <td>${km} km</td><td>${godz} h<br><span class="small muted">${godz * 10} PE</span></td>
-      <td><button class="small primary" onclick="podroz('${loc.id}')">Idź</button></td></tr>`;
+    h += `<div class="wiersz"><div class="info"><b>${esc(loc.nazwa)}</b><br>
+      <span class="small muted">${esc(loc.opis)}</span><br>
+      <span class="small muted">${km} km · ${godz} h · ${godz * 10} PE</span></div>
+      <button class="primary" onclick="podroz('${loc.id}')">Idź →</button></div>`;
   }
-  h += `</table><button onclick="widok='gra';render()">Wróć</button></div>` + dziennikHTML();
+  h += `</div><button onclick="widok='gra';render()">← Wróć</button></div>` + dziennikHTML();
   return h;
 }
 function ekranHandlu() {
   const p = G.postac;
-  let h = `<div class="panel"><h2>Handel — ${esc(lokacja(G.lokacja).nazwa)}</h2>
-    <p>Gamble: <b>${p.gamble}</b> · reputacja tu: ${reputacja(G.lokacja)} · Handel: ${umiejetnosc('Handel')}%</p>
-    <h3>Kup</h3><table>`;
+  let h = `<div class="panel"><h2>⚖️ Handel — ${esc(lokacja(G.lokacja).nazwa)}</h2>
+    <p>Gamble: <b class="gold">◉ ${p.gamble}</b> · reputacja tu: ${reputacja(G.lokacja)} · Handel: ${umiejetnosc('Handel')}%</p>
+    <h3>Kup</h3><div class="wiersze">`;
   for (const it of DATA.przedmioty) {
-    h += `<tr><td><b>${it.ikona || ''} ${it.nazwa}</b> <span class="small muted">(${fmtKg(it.waga || 0)})</span><br><span class="small muted">${esc(it.opis)}</span></td>
-      <td>${cenaKupna(it)} g</td>
-      <td><button class="small" ${p.gamble < cenaKupna(it) ? 'disabled' : ''} onclick="kup('${it.id}')">Kup</button></td></tr>`;
+    h += `<div class="wiersz"><div class="info"><b>${it.ikona || ''} ${esc(it.nazwa)}</b>
+      <span class="small muted">(${fmtKg(it.waga || 0)})</span><br>
+      <span class="small muted">${esc(it.opis)}</span></div>
+      <div class="cena">${cenaKupna(it)} g<br>
+      <button ${p.gamble < cenaKupna(it) ? 'disabled' : ''} onclick="kup('${it.id}')">Kup</button></div></div>`;
   }
-  h += `</table><h3>Sprzedaj (test Handlu)</h3>
+  h += `</div><h3>Sprzedaj (test Handlu)</h3>
     <p class="small muted">Obciążenie: ${fmtKg(obciazenie())} / ${fmtKg(udzwig())}${przeciazony() ? ' — ⚠ przeciążenie!' : ''}.
-    Założony sprzęt (broń, pancerz, plecak) sprzedasz dopiero po zdjęciu go na ekranie postaci.</p><table>`;
+    Założony sprzęt (broń, pancerz, plecak) sprzedasz dopiero po zdjęciu go na ekranie postaci.</p>
+    <div class="wiersze">`;
   const unikalne = [...new Set(p.ekwipunek)];
-  if (!unikalne.length) h += '<tr><td class="muted">Plecak pusty.</td></tr>';
+  if (!unikalne.length) h += '<p class="muted">Plecak pusty.</p>';
   for (const id of unikalne) {
     const it = przedmiot(id); if (!it) continue;
-    h += `<tr><td>${it.nazwa} ×${ilosc(id)}</td>
-      <td><button class="small" onclick="sprzedaj('${id}')">Sprzedaj 1</button></td></tr>`;
+    h += `<div class="wiersz"><div class="info"><b>${it.ikona || ''} ${esc(it.nazwa)}</b> ×${ilosc(id)}<br>
+      <span class="small muted">${esc(it.opis)}</span></div>
+      <button onclick="sprzedaj('${id}')">Sprzedaj 1</button></div>`;
   }
-  h += `</table><button onclick="widok='gra';render()">Wróć</button></div>` + dziennikHTML();
+  h += `</div><button onclick="widok='gra';render()">← Wróć</button></div>` + dziennikHTML();
   return h;
 }
-
 /* ---------- wizualizacja wyposażenia i plecaka ---------- */
 function sylwetkaHTML() {
   const p = G.postac;
   const bron = zalozonyPrzedmiot('bron'), pancerz = zalozonyPrzedmiot('pancerz');
   const plecak = zalozonyPrzedmiot('plecak'), glowa = zalozonyPrzedmiot('glowa');
   const akc = zalozonyPrzedmiot('akcesorium');
-  const kolorTorsu = pancerz ? (pancerz.id === 'kombinezon' ? '#b6e34d' : pancerz.pancerz >= 3 ? '#5b6e46' : '#77875a') : '#4a4234';
+  const kolorTorsu = pancerz ? (pancerz.id === 'kombinezon' ? '#a8c256' : pancerz.pancerz >= 3 ? '#5b6e46' : '#77875a') : '#8a7a5c';
   return `<div class="sylwetka" role="img" aria-label="Sylwetka postaci z założonym wyposażeniem">
   <svg viewBox="0 0 200 300" xmlns="http://www.w3.org/2000/svg">
-    ${plecak ? '<rect x="118" y="86" width="42" height="86" rx="14" fill="#6b5320" stroke="#f5c542" stroke-width="2"/><rect x="126" y="100" width="26" height="30" rx="6" fill="#54400f"/>' : ''}
+    ${plecak ? '<rect x="118" y="86" width="42" height="86" rx="14" fill="#8a6a2a" stroke="#b07d10" stroke-width="2"/><rect x="126" y="100" width="26" height="30" rx="6" fill="#6d5320"/>' : ''}
     <circle cx="100" cy="42" r="26" fill="#c9a37e"/>
-    ${glowa ? '<rect x="78" y="34" width="44" height="30" rx="12" fill="#3a472c" stroke="#9fd356" stroke-width="2"/><circle cx="90" cy="44" r="6" fill="#121610"/><circle cx="110" cy="44" r="6" fill="#121610"/><rect x="92" y="54" width="16" height="12" rx="4" fill="#28331f"/>' : '<path d="M74 40 Q100 8 126 40 L126 30 Q100 12 74 30 Z" fill="#2c2c24"/>'}
-    <rect x="70" y="72" width="60" height="92" rx="16" fill="${kolorTorsu}" stroke="#121610" stroke-width="2"/>
-    ${pancerz && pancerz.pancerz ? `<rect x="78" y="84" width="44" height="52" rx="8" fill="none" stroke="#f5c542" stroke-width="2" stroke-dasharray="5 4"/><text x="100" y="116" text-anchor="middle" font-size="17" fill="#f5c542" font-weight="bold">🛡${pancerz.pancerz}</text>` : ''}
-    <path d="M70 82 L38 150 L52 158 L72 116 Z" fill="#8a6f4d"/>
-    <path d="M130 82 L164 138 L150 148 L128 116 Z" fill="#8a6f4d"/>
-    <rect x="74" y="164" width="22" height="96" rx="9" fill="#3d3a2e"/>
-    <rect x="104" y="164" width="22" height="96" rx="9" fill="#353227"/>
-    <rect x="68" y="258" width="32" height="14" rx="5" fill="#211d14"/>
-    <rect x="100" y="258" width="32" height="14" rx="5" fill="#211d14"/>
+    ${glowa ? '<rect x="78" y="34" width="44" height="30" rx="12" fill="#4c5a36" stroke="#6fae3f" stroke-width="2"/><circle cx="90" cy="44" r="6" fill="#2a2620"/><circle cx="110" cy="44" r="6" fill="#2a2620"/><rect x="92" y="54" width="16" height="12" rx="4" fill="#37452a"/>' : '<path d="M74 40 Q100 8 126 40 L126 30 Q100 12 74 30 Z" fill="#4a4234"/>'}
+    <rect x="70" y="72" width="60" height="92" rx="16" fill="${kolorTorsu}" stroke="#655c4a" stroke-width="2"/>
+    ${pancerz && pancerz.pancerz ? `<rect x="78" y="84" width="44" height="52" rx="8" fill="none" stroke="#f5c542" stroke-width="2" stroke-dasharray="5 4"/><text x="100" y="116" text-anchor="middle" font-size="17" fill="#fff7dd" font-weight="bold">🛡${pancerz.pancerz}</text>` : ''}
+    <path d="M70 82 L38 150 L52 158 L72 116 Z" fill="#a8895f"/>
+    <path d="M130 82 L164 138 L150 148 L128 116 Z" fill="#a8895f"/>
+    <rect x="74" y="164" width="22" height="96" rx="9" fill="#5c5546"/>
+    <rect x="104" y="164" width="22" height="96" rx="9" fill="#514a3c"/>
+    <rect x="68" y="258" width="32" height="14" rx="5" fill="#3a3428"/>
+    <rect x="100" y="258" width="32" height="14" rx="5" fill="#3a3428"/>
     ${bron ? `<text x="168" y="150" font-size="30">${bron.ikona || '🔫'}</text>` : ''}
     ${akc ? `<text x="8" y="168" font-size="24">${akc.ikona || '🔦'}</text>` : ''}
     ${plecak ? '<text x="128" y="196" font-size="22">🎒</text>' : ''}
@@ -1453,6 +1504,24 @@ function wyposazenieHTML() {
       </div>
     </div></div>`;
 }
+function porownanieHTML(it) {
+  // Porównanie z założonym sprzętem: ▲ lepsze, ▼ gorsze, = równe (nie samym kolorem).
+  if (!it.slot || !['bron', 'pancerz'].includes(it.slot)) return '';
+  const zal = zalozonyPrzedmiot(it.slot);
+  if (!zal) return `<span class="porownanie lepsze">▲ slot pusty — załóż, by używać</span>`;
+  if (it.slot === 'bron') {
+    const sr = w => { const m = String(w).match(/(\d+)k(\d+)([+-]\d+)?/);
+      return m ? (+m[1]) * ((+m[2] + 1) / 2) + (+(m[3] || 0)) : 0; };
+    const roznica = sr(it.bron.obrazenia) - sr(zal.bron.obrazenia);
+    const znak = roznica > 0.01 ? '▲' : roznica < -0.01 ? '▼' : '=';
+    const klasa = roznica > 0.01 ? 'lepsze' : roznica < -0.01 ? 'gorsze' : 'rowne';
+    return `<span class="porownanie ${klasa}">${znak} obrażenia ${esc(it.bron.obrazenia)} vs ${esc(zal.nazwa)} (${esc(zal.bron.obrazenia)})</span>`;
+  }
+  const roznica = (it.pancerz || 0) - (zal.pancerz || 0);
+  const znak = roznica > 0 ? '▲' : roznica < 0 ? '▼' : '=';
+  const klasa = roznica > 0 ? 'lepsze' : roznica < 0 ? 'gorsze' : 'rowne';
+  return `<span class="porownanie ${klasa}">${znak} pancerz ${it.pancerz || 0} vs ${esc(zal.nazwa)} (${zal.pancerz || 0})</span>`;
+}
 function plecakHTML() {
   normalizujEkwipunek();
   const p = G.postac;
@@ -1479,6 +1548,7 @@ function plecakHTML() {
       <b>${esc(it.nazwa)}</b>
       <span class="small muted">${fmtKg((it.waga || 0) * n)}${n > 1 ? ` (${fmtKg(it.waga || 0)}/szt.)` : ''}${it.slot ? ' · slot: ' + esc((SLOTY.find(x => x.id === it.slot) || {}).nazwa || it.slot) : ''}</span>
       <span class="small muted kafelek-opis">${esc(it.opis)}</span>
+      ${porownanieHTML(it)}
       <div class="kafelek-akcje">${akcje.join('')}</div>
     </div>`;
   }
@@ -1527,26 +1597,23 @@ function rozwojUmiejetnosci(nazwa, koszt) {
 }
 function ekranWalki() {
   const p = G.postac; const s = walka.stwor; const bron = bronPostaci();
-  let h = `<div class="panel"><h2>Walka — runda ${walka.runda}</h2>
+  let h = `<div class="panel wrog-karta"><h2>⚔️ Walka — runda ${walka.runda}</h2>
     ${s.img ? `<img class="loc" src="${(window.RADIATION_IMG||{})[s.img]||s.img}" alt="${esc(s.nazwa)}">` : ''}
     <h3>${esc(s.nazwa)} <span class="muted small">(zagrożenie ${s.zagr}/10)</span></h3>
     <p>${esc(s.opis)}</p>
-    <div class="stats">
-      <div class="stat"><span>Wróg PŻ</span><b>${Math.max(0, s.pz)}/${s.pzMax}</b>
-        <div class="bar hp"><i style="width:${clamp(s.pz/s.pzMax*100,0,100)}%"></i></div></div>
-      <div class="stat"><span>Pancerz wroga</span><b>${s.pancerz}</b></div>
-      <div class="stat"><span>Atak wroga</span><b>${s.atak}%</b></div>
-      <div class="stat"><span>Twoje PŻ</span><b>${p.pz}/${p.pzMax}</b>
-        <div class="bar hp"><i style="width:${clamp(p.pz/p.pzMax*100,0,100)}%"></i></div></div>
-    </div>
+    <div class="wrog-pz">❤️ ${Math.max(0, s.pz)}/${s.pzMax} PŻ</div>
+    <div class="bar hp duzy"><i style="width:${clamp(s.pz/s.pzMax*100,0,100)}%"></i></div>
+    <p class="muted">🛡️ Pancerz wroga: ${s.pancerz} · 🎯 Atak wroga: ${s.atak}% ·
+    Twoje PŻ: <b>${p.pz}/${p.pzMax}</b></p>
     <p class="muted">Twoja broń: <b>${esc(bron.nazwa)}</b> (${bron.obrazenia}${bron.modBud ? ' + mod. BUD' : ''}, ${bron.um} ${umiejetnosc(bron.um)}%) ·
     pancerz: ${pancerzPostaci()} · amunicja: ${ilosc('amunicja')}${walka.celowanie ? ' · <b>celujesz (+10%)</b>' : ''}</p>
-    <div class="actions">
-      <button class="primary" onclick="atakGracza()">⚔ Atakuj</button>
-      <button onclick="celuj()">🎯 Celuj (+10% do ataku)</button>
+    <div class="walka-akcje">
+      <button class="primary" onclick="atakGracza()">⚔️ Atakuj</button>
+      <button onclick="celuj()">🎯 Celuj (+10%)</button>
       <button onclick="uzyjWLeczeniuWalka()">✚ Użyj leczenia</button>
-      <button onclick="ucieczka()">🏃 Uciekaj (test Kondycji)</button>
-    </div></div>`;
+      <button onclick="ucieczka()">🏃 Uciekaj</button>
+    </div>
+    <p class="small muted">Ucieczka: test Kondycji.</p></div>`;
   h += dziennikHTML();
   return h;
 }
@@ -1741,7 +1808,7 @@ function ekranPaneluMG() {
   if (!czyAdmin) return '<div class="panel"><h2>Panel Mistrza Gry</h2><p>Brak uprawnień administratora.</p></div>';
   let h = `<div class="panel"><h2>☢ Panel Mistrza Gry</h2>
     <p class="muted">Gracze: ${panelMG.gracze.length} · postacie: ${panelMG.postacie.length} · ogłoszenia: ${panelMG.ogloszenia.length}</p>
-    ${panelMG.komunikat ? `<p style="color:var(--accent)">${esc(panelMG.komunikat)}</p>` : ''}
+    ${panelMG.komunikat ? `<p class="gold">${esc(panelMG.komunikat)}</p>` : ''}
     ${panelMG.ladowanie ? '<p class="muted">Ładowanie danych…</p>' : ''}
     <button onclick="otworzPanelMG()">Odśwież dane</button>
     <button onclick="widok='postacie';render()">Moje postacie</button></div>`;
@@ -1934,7 +2001,7 @@ function ekranKarczmy() {
   h += `<div class="panel">
     <p class="muted">Piszesz jako <b>${maPostac ? esc(G.postac.imie) : 'Mistrz Gry (bez aktywnej postaci)'}</b>.
     Mów w klimacie: co robi i mówi Twoja postać, nie Ty. Dobre akcje MG może nagrodzić XP.</p>
-    <p id="karczma-komunikat" style="color:var(--accent)">${esc(karczma.komunikat || '')}</p>
+    <p id="karczma-komunikat" class="gold">${esc(karczma.komunikat || '')}</p>
     <div id="karczma-lista" class="karczma-lista">${wiadomosciKarczmyHTML()}</div>`;
   if (zywa) {
     h += `<label>Twoja postać mówi / robi:

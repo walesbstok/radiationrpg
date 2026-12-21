@@ -13,6 +13,25 @@ zapisane na serwerze (dostępne z każdego urządzenia).
   a limit 3 postaci wymusza trigger w bazie.
 - Service worker cache'uje tylko pliki gry; dane postaci zawsze pobierane są z Supabase.
 
+
+## Interfejs (kierunek B: karciany, jasny i czytelny)
+
+- **Dolna nawigacja** (zawsze widoczna po zalogowaniu, safe-area):
+  Gra · Postać · Karczma · Kodeks · Więcej — ikona + podpis, aktywna zakładka
+  wyróżniona bursztynową pigułką. W „Więcej”: Panel Mistrza Gry (tylko admin),
+  Moje postacie, Zapisz, Wyloguj, email konta i status zapisu.
+- **HUD u góry**: imię postaci, profesja/pakiet, poziom, gamble oraz paski
+  PŻ/PE/PN z liczbami. Bez wybranej postaci — prosty nagłówek z logo ☢.
+- **Paleta**: papierowe jasne tło, białe karty, ciemnozielona karta miasta,
+  bursztynowy akcent (gamble/XP/główne akcje). Tekst bazowy 16 px,
+  cele dotykowe min. 48 px, status nigdy samym kolorem (ikony/etykiety/▲▼).
+- Ekran gry to karty: karta miasta, karta zleceń, akcje z hierarchią
+  (Podróż/Szaber/Zlecenia wyróżnione) i dziennik. Podróż i handel to karty
+  wierszowe zamiast tabel; walka ma kartę wroga z dużym paskiem PŻ i duże
+  akcje na dole; karczma to dymki czatu ze złotymi odznakami XP; Kodeks to
+  czytnik; ekwipunek pokazuje sylwetkę ze slotami, siatkę plecaka i porównanie
+  broni/pancerza (▲▼=) względem założonego sprzętu.
+
 ## Uruchomienie krok po kroku
 
 ### 1. Załóż darmowy projekt Supabase
