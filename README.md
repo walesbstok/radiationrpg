@@ -172,7 +172,15 @@ do serwera” zamiast błędu.
 4. **Walka** — turowa, inicjatywa, broń i amunicja, pancerz, uniki, ucieczka,
    łupy i XP. Śmierć jest nieodwołalna (Punkt Szczęścia może uratować raz).
 5. **Rozwój** — XP, poziomy, punkty rozwoju na umiejętności; rozwój przez użycie.
-6. **Zapis** — automatyczny na serwerze po każdej akcji (+ przycisk „Zapisz”).
+6. **Wyposażenie i plecak** — ekran postaci pokazuje sylwetkę ze slotami
+   (głowa, broń, pancerz/ubranie, plecak, akcesorium) i siatkę kafelków
+   plecaka z wagą przedmiotów. Zakładanie/zdejmowanie zmienia statystyki:
+   broń i pancerz działają w walce, maska i kombinezon chronią przed PN,
+   założony plecak daje +20 kg udźwigu (bez niego udźwig to 10 + BUD×2 kg).
+   Pasek obciążenia ostrzega o przeciążeniu (marsz wolniejszy o 2 km/h).
+   „Użyj” na przedmiocie do założenia zakłada go; przedmioty zużywalne
+   (leczenie, jedzenie, antyrad) działają z komunikatem.
+7. **Zapis** — automatyczny na serwerze po każdej akcji (+ przycisk „Zapisz”).
    W ekranie postaci możesz też pobrać/wczytać kopię zapasową JSON.
 
 ## Struktura plików

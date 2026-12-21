@@ -42,6 +42,7 @@ let panelMG = { gracze: [], postacie: [], ogloszenia: [], wybrana: null, komunik
 let karczma = { wiadomosci: [], ladowanie: false, niedostepna: false, komunikat: '' };
 let karczmaTimer = null; // polling nowych wiadomości, gdy ekran karczmy otwarty
 let biblioteka = { kategoria: null, wpisId: null, szukaj: '' }; // Kodeks: wybrana kategoria/wpis, fraza
+let komunikatEkwipunku = ''; // widoczny komunikat po akcji na ekwipunku (ekran postaci)
 let zapisWToku = false, zapisZaplanowany = null, ostatniZapis = '';
 
 function nowyStan() {
@@ -120,26 +121,138 @@ function modyfikatorPN() {
   if (pn >= 25) return -20; if (pn >= 10) return -10;
   return 0;
 }
-function pancerzPostaci() {
-  let best = 0;
-  for (const id of G.postac.ekwipunek) {
-    const it = przedmiot(id);
-    if (it && it.typ === 'pancerz') best = Math.max(best, it.pancerz);
+/* ---------- wyposażenie: sloty, udźwig, noszenie ---------- */
+// Sloty założonego sprzętu. Założony przedmiot znika z listy ekwipunku
+// (plecaka) i wraca do niej po zdjęciu — nic się nie dubluje ani nie ginie.
+const SLOTY = [
+  { id: 'glowa', nazwa: 'Głowa', ikona: '😷', pusty: 'brak maski' },
+  { id: 'bron', nazwa: 'Broń', ikona: '🔫', pusty: 'pięści' },
+  { id: 'pancerz', nazwa: 'Pancerz / ubranie', ikona: '🦺', pusty: 'zwykłe ubranie' },
+  { id: 'plecak', nazwa: 'Plecak', ikona: '🎒', pusty: 'brak plecaka' },
+  { id: 'akcesorium', nazwa: 'Akcesorium', ikona: '🔦', pusty: 'pusto' }
+];
+const UDZWIG_PLECAKA = 20; // kg dokładane przez założony plecak
+function normalizujEkwipunek() {
+  // Zgodność wsteczna: stare zapisy nie mają pola zalozone — wtedy raz
+  // zakładamy automatycznie najlepszą broń/pancerz i plecak z ekwipunku,
+  // żeby statystyki walki zostały takie jak przed wprowadzeniem slotów.
+  const p = G && G.postac;
+  if (!p) return;
+  if (!Array.isArray(p.ekwipunek)) p.ekwipunek = [];
+  if (!p.zalozone || typeof p.zalozone !== 'object') {
+    p.zalozone = { glowa: null, bron: null, pancerz: null, plecak: null, akcesorium: null };
+    const kandydaci = [...new Set(p.ekwipunek)]
+      .map(id => przedmiot(id)).filter(it => it && it.slot)
+      .sort((a, b) => ((b.pancerz || 0) - (a.pancerz || 0)));
+    // broń: najlepsza wg średnich obrażeń, jak dawniej bronPostaci()
+    const bronie = kandydaci.filter(it => it.slot === 'bron').sort((a, b) => {
+      const sr = it => { const m = /^(\d+)k(\d+)/.exec(it.bron.obrazenia); return m ? (+m[1]) * ((+m[2] + 1) / 2) : 0; };
+      return sr(b) - sr(a);
+    });
+    const doZalozenia = [];
+    for (const slot of SLOTY) {
+      const it = slot.id === 'bron' ? bronie[0] : kandydaci.find(x => x.slot === slot.id);
+      if (it) doZalozenia.push(it);
+    }
+    for (const it of doZalozenia) {
+      usunPrzedmiot(it.id);
+      p.zalozone[it.slot] = it.id;
+    }
+    if (doZalozenia.length) {
+      log('Wyposażenie uporządkowane: założono ' +
+        doZalozenia.map(it => it.nazwa).join(', ') +
+        '. Możesz to zmienić na ekranie postaci (🎒 Postać i ekwipunek).', 'gold');
+    }
+    return;
   }
-  return best;
-}
-function bronPostaci() {
-  // najlepsza broń z ekwipunku (obrażenia średnie), inaczej pięści
-  let best = { nazwa: 'Pięści', um: 'Bijatyka', obrazenia: '1k3', modBud: true, sr: 2 };
-  for (const id of G.postac.ekwipunek) {
+  for (const slot of SLOTY) {
+    const id = p.zalozone[slot.id];
+    if (!id) { p.zalozone[slot.id] = null; continue; }
     const it = przedmiot(id);
-    if (it && it.typ === 'bron') {
-      const m = /^(\d+)k(\d+)/.exec(it.bron.obrazenia);
-      const sr = m ? (+m[1]) * ((+m[2] + 1) / 2) : 0;
-      if (sr > best.sr) best = { nazwa: it.nazwa, um: it.bron.um, obrazenia: it.bron.obrazenia, modBud: !!it.bron.modBud, amunicja: !!it.bron.amunicja, sr };
+    if (!it || it.slot !== slot.id) { // uszkodzony/niepasujący wpis — oddaj do plecaka
+      if (it) p.ekwipunek.push(id);
+      p.zalozone[slot.id] = null;
     }
   }
-  return best;
+}
+function zalozonyPrzedmiot(slot) {
+  normalizujEkwipunek();
+  const id = G.postac.zalozone[slot];
+  return id ? przedmiot(id) : null;
+}
+function wagaPrzedmiotu(id) { const it = przedmiot(id); return it && it.waga ? it.waga : 0; }
+function obciazenie() {
+  normalizujEkwipunek();
+  const p = G.postac;
+  let kg = p.ekwipunek.reduce((suma, id) => suma + wagaPrzedmiotu(id), 0);
+  for (const slot of SLOTY) if (p.zalozone[slot.id]) kg += wagaPrzedmiotu(p.zalozone[slot.id]);
+  return Math.round(kg * 100) / 100;
+}
+function udzwig() {
+  normalizujEkwipunek();
+  const bazowy = 10 + G.postac.cechy.BUD * 2; // kg bez plecaka
+  return bazowy + (G.postac.zalozone.plecak ? UDZWIG_PLECAKA : 0);
+}
+function przeciazony() { return obciazenie() > udzwig(); }
+function fmtKg(kg) { return (Math.round(kg * 10) / 10).toString().replace('.', ',') + ' kg'; }
+function komunikatEkw(tekst, klasa) {
+  komunikatEkwipunku = tekst;
+  log(tekst, klasa || '');
+}
+function efektZalozenia(it) {
+  if (it.slot === 'plecak') return `Udźwig rośnie do ${fmtKg(udzwig())} (+${UDZWIG_PLECAKA} kg).`;
+  if (it.slot === 'bron') return `Walczysz teraz: ${it.nazwa} (${it.bron.obrazenia}, ${it.bron.um}).`;
+  if (it.slot === 'pancerz') return it.id === 'kombinezon'
+    ? 'Kombinezon chroni przed promieniowaniem (przyrost PN dzielony przez 2).'
+    : `Pancerz postaci: ${pancerzPostaci()} (odejmowany od obrażeń w walce).`;
+  if (it.slot === 'glowa') return 'Maska chroni przed skażeniem (−2 PN przy przyroście napromieniowania).';
+  return it.opis;
+}
+function zalozPrzedmiot(id) {
+  normalizujEkwipunek();
+  const it = przedmiot(id); const p = G.postac;
+  if (!it || ilosc(id) === 0) { komunikatEkw('Nie masz tego przedmiotu w plecaku.', 'bad'); render(); return; }
+  if (!it.slot) { komunikatEkw(`${it.nazwa}: tego się nie zakłada. ${it.opis}`); zapisz(); render(); return; }
+  const stary = p.zalozone[it.slot];
+  if (stary) p.ekwipunek.push(stary);
+  usunPrzedmiot(id);
+  p.zalozone[it.slot] = id;
+  komunikatEkw(`🎒 Zakładasz: ${it.nazwa}${stary ? ` (zdejmujesz: ${przedmiot(stary).nazwa} — wraca do plecaka)` : ''}. ${efektZalozenia(it)}` +
+    (przeciazony() ? ` ⚠ Jesteś przeciążony: ${fmtKg(obciazenie())} / ${fmtKg(udzwig())} — marsz będzie wolniejszy.` : ''), 'good');
+  zapisz(); render();
+}
+function zdejmijPrzedmiot(slot) {
+  normalizujEkwipunek();
+  const p = G.postac; const id = p.zalozone[slot];
+  if (!id) { komunikatEkw('Ten slot jest pusty — nie ma czego zdejmować.'); render(); return; }
+  const it = przedmiot(id);
+  p.zalozone[slot] = null;
+  p.ekwipunek.push(id);
+  komunikatEkw(`Zdejmujesz: ${it.nazwa} — wraca do plecaka.` +
+    (slot === 'plecak' ? ` Udźwig spada do ${fmtKg(udzwig())}.` : '') +
+    (przeciazony() ? ` ⚠ Jesteś przeciążony: ${fmtKg(obciazenie())} / ${fmtKg(udzwig())} — marsz będzie wolniejszy, wyrzuć albo sprzedaj coś ciężkiego.` : ''),
+    przeciazony() ? 'bad' : '');
+  zapisz(); render();
+}
+function wyrzucPrzedmiot(id) {
+  const it = przedmiot(id);
+  if (!it || ilosc(id) === 0) return;
+  if (typeof confirm === 'function' && !confirm(`Wyrzucić: ${it.nazwa} ×1? Przedmiot przepadnie.`)) return;
+  usunPrzedmiot(id);
+  komunikatEkw(`Wyrzucasz: ${it.nazwa}. Obciążenie: ${fmtKg(obciazenie())} / ${fmtKg(udzwig())}.`);
+  zapisz(); render();
+}
+function pancerzPostaci() {
+  const it = zalozonyPrzedmiot('pancerz');
+  return it && it.pancerz ? it.pancerz : 0;
+}
+function bronPostaci() {
+  const it = zalozonyPrzedmiot('bron');
+  if (!it) return { nazwa: 'Pięści', um: 'Bijatyka', obrazenia: '1k3', modBud: true, sr: 2 };
+  const m = /^(\d+)k(\d+)/.exec(it.bron.obrazenia);
+  return { nazwa: it.nazwa, um: it.bron.um, obrazenia: it.bron.obrazenia,
+    modBud: !!it.bron.modBud, amunicja: !!it.bron.amunicja,
+    sr: m ? (+m[1]) * ((+m[2] + 1) / 2) : 0 };
 }
 function ilosc(id) { return G.postac.ekwipunek.filter(x => x === id).length; }
 function dodajPrzedmiot(id, n) { for (let i = 0; i < (n || 1); i++) G.postac.ekwipunek.push(id); }
@@ -260,8 +373,8 @@ function sen() {
 function dodajPN(ile, powod) {
   const p = G.postac;
   let przyrost = ile;
-  if (ilosc('kombinezon') > 0) przyrost = Math.ceil(przyrost / 2);
-  if (ilosc('maska') > 0) przyrost = Math.max(0, przyrost - 2);
+  if (zalozonyPrzedmiot('pancerz') && zalozonyPrzedmiot('pancerz').id === 'kombinezon') przyrost = Math.ceil(przyrost / 2);
+  if (zalozonyPrzedmiot('glowa') && zalozonyPrzedmiot('glowa').id === 'maska') przyrost = Math.max(0, przyrost - 2);
   if (p.mutacje.includes('Odporność na radiację')) przyrost = Math.ceil(przyrost / 2);
   if (p.mutacje.includes('Podatność na radiację')) przyrost *= 2;
   if (przyrost <= 0) return;
@@ -315,7 +428,9 @@ function dodajXP(ile, powod) {
 /* ---------- akcje w świecie ---------- */
 function predkoscMarszu() {
   const wyt = G.postac.cechy.WYT;
-  return wyt < 8 ? 4 : wyt > 12 ? 6 : 5; // km/h (11.1)
+  let v = wyt < 8 ? 4 : wyt > 12 ? 6 : 5; // km/h (11.1)
+  if (przeciazony()) v = Math.max(2, v - 2); // przeciążenie spowalnia marsz
+  return v;
 }
 function podroz(celId) {
   const km = odleglosc(G.lokacja, celId);
@@ -520,28 +635,51 @@ function sprzedaj(id) {
   zapisz(); render();
 }
 function uzyjPrzedmiotu(id) {
+  normalizujEkwipunek();
   const it = przedmiot(id); const p = G.postac;
-  if (!it || ilosc(id) === 0) return;
+  if (!it || ilosc(id) === 0) { komunikatEkw('Nie masz tego przedmiotu w plecaku.', 'bad'); render(); return; }
+  if (it.slot) { zalozPrzedmiot(id); return; } // plecak/broń/pancerz/maska: „Użyj” = załóż
   if (it.typ === 'leczenie') {
+    if (p.pz >= p.pzMax) { komunikatEkw(`${it.nazwa}: masz pełne PŻ (${p.pz}/${p.pzMax}) — nie marnujesz przedmiotu.`); zapisz(); render(); return; }
     const t = test('Pierwsza Pomoc', 0, 'Opatrywanie ran');
-    usunPrzedmiot(id);
+    // zestaw pierwszej pomocy ma kilka użyć (data.js: uzycia)
+    let pozostalo = null;
+    if (it.uzycia) {
+      if (!p.uzyciaZestawu || p.uzyciaZestawu < 1 || p.uzyciaZestawu > it.uzycia) p.uzyciaZestawu = it.uzycia;
+      p.uzyciaZestawu--;
+      pozostalo = p.uzyciaZestawu;
+      if (pozostalo <= 0) { usunPrzedmiot(id); p.uzyciaZestawu = null; }
+    } else usunPrzedmiot(id);
     if (t.sukces) {
       const lecz = rzucKosci(it.leczenie).suma * (t.stopien === 'krytyk' ? 2 : 1);
       p.pz = Math.min(p.pzMax, p.pz + lecz);
-      log(`${it.nazwa}: +${lecz} PŻ (teraz ${p.pz}/${p.pzMax}).`, 'good');
-    } else log(`${it.nazwa} zmarnowany — ręce ci drżą, opatrunek spada w błoto.`, 'bad');
+      komunikatEkw(`✚ ${it.nazwa}: +${lecz} PŻ (teraz ${p.pz}/${p.pzMax}).` +
+        (pozostalo !== null ? ` W zestawie zostało użyć: ${pozostalo}.` : ''), 'good');
+    } else komunikatEkw(`${it.nazwa} zmarnowany — ręce ci drżą, opatrunek spada w błoto.` +
+      (pozostalo !== null ? ` W zestawie zostało użyć: ${pozostalo}.` : ''), 'bad');
   } else if (it.typ === 'antyrad') {
+    if (p.pn <= 0) { komunikatEkw('Antyrad: nie jesteś napromieniowany (0 PN) — nie marnujesz dawki.'); zapisz(); render(); return; }
     usunPrzedmiot(id);
     p.pn = Math.max(0, p.pn - 10);
-    log(`Antyrad działa. Napromieniowanie: ${p.pn} PN.`, 'good');
+    komunikatEkw(`☢ Antyrad działa. Napromieniowanie: ${p.pn} PN.`, 'good');
   } else if (it.typ === 'jedzenie') {
+    if (p.pe >= p.peMax) { komunikatEkw(`${it.nazwa}: masz pełną energię (${p.pe}/${p.peMax} PE) — zostawiasz na później.`); zapisz(); render(); return; }
     usunPrzedmiot(id);
     p.pe = Math.min(p.peMax, p.pe + 20);
-    log(`${it.nazwa}: +20 PE.`, 'good');
+    komunikatEkw(`${it.ikona || '🍽'} ${it.nazwa}: +20 PE (teraz ${p.pe}/${p.peMax}).`, 'good');
   } else if (it.typ === 'leki') {
-    log('Leki na chorobę zażywasz automatycznie każdego dnia, jeśli je masz.');
+    komunikatEkw(p.choroba
+      ? `💊 Leki na chorobę „${p.choroba}” zażywasz automatycznie każdego dnia — masz dawek: ${ilosc('leki')}.`
+      : '💊 Leki na chorobę: nie jesteś chory, dawki czekają w plecaku (przydadzą się albo sprzedasz je w handlu).');
+  } else if (it.typ === 'amunicja') {
+    const bron = bronPostaci();
+    komunikatEkw(bron.amunicja
+      ? `🧨 Amunicja: ${ilosc('amunicja')} szt. — zużywa się automatycznie przy strzałach z broni: ${bron.nazwa}.`
+      : `🧨 Amunicja: ${ilosc('amunicja')} szt. — nie masz założonej broni palnej, więc na razie tylko ją nosisz (albo sprzedaj w handlu).`);
+  } else if (it.typ === 'towar') {
+    komunikatEkw(`${it.ikona || '📦'} ${it.nazwa}: ${it.opis} Sprzedasz to w zakładce Handel (cena zależy od miasta).`);
   } else {
-    log(`${it.nazwa}: ${it.opis}`);
+    komunikatEkw(`${it.ikona || '🎒'} ${it.nazwa}: ${it.opis}`);
   }
   zapisz(); render();
 }
@@ -800,7 +938,8 @@ function wybierzPostac(id) {
   if (!wiersz) return;
   G = wiersz.data;
   if (!G || G.version !== SAVE_VERSION || !G.postac) { alert('Zapis tej postaci jest uszkodzony.'); return; }
-  aktywnaPostacId = id; walka = null;
+  aktywnaPostacId = id; walka = null; komunikatEkwipunku = '';
+  normalizujEkwipunek();
   widok = G.postac.pz <= 0 ? 'koniec' : 'gra';
   render();
 }
@@ -855,6 +994,7 @@ async function zakonczTworzenie() {
   if (zestaw === 'handlowy') postac.ekwipunek.push('towar','towar','towar');
   if (zestaw === 'terenowy') postac.ekwipunek.push('namiot','lina');
   if (t.pakiet === 'Historyk') postac.ekwipunek.push('artefakt');
+  postac.zalozone = { glowa: null, bron: null, pancerz: null, plecak: null, akcesorium: null };
   // opcja startu (8.8)
   if (t.opcjaStartu === 'zdrowy') postac.gamble -= 100;
   if (t.opcjaStartu === 'choroba') {
@@ -863,6 +1003,13 @@ async function zakonczTworzenie() {
   }
   G = nowyStan();
   G.postac = postac;
+  // startowe wyposażenie od razu na postaci: plecak, broń, pancerz
+  for (const id of ['plecak', 'pistolet', 'noz', 'kamizelka_lekka']) {
+    const it = przedmiot(id);
+    if (it && it.slot && !postac.zalozone[it.slot] && ilosc(id) > 0) {
+      usunPrzedmiot(id); postac.zalozone[it.slot] = id;
+    }
+  }
   G.lokacja = ['warszawa','krakow','czestochowa','trojmiasto','wroclaw','slask','lublin','neotajga'].includes(t.pochodzenie)
     ? ({ slask: 'katowice' }[t.pochodzenie] || t.pochodzenie) : 'warszawa';
   losujPogode();
@@ -900,7 +1047,7 @@ function importujZapis(plik) {
     try {
       const s = JSON.parse(reader.result);
       if (!s || s.version !== SAVE_VERSION || !s.postac) throw new Error('zły format');
-      G = s; walka = null; widok = G.postac.pz <= 0 ? 'koniec' : 'gra';
+      G = s; walka = null; normalizujEkwipunek(); widok = G.postac.pz <= 0 ? 'koniec' : 'gra';
       log('Wczytano zapis z pliku JSON (kopia zapasowa).', 'gold');
       zapisz(); render();
     } catch (e) { alert('Nie udało się wczytać pliku zapisu.'); }
@@ -1231,11 +1378,13 @@ function ekranHandlu() {
     <p>Gamble: <b>${p.gamble}</b> · reputacja tu: ${reputacja(G.lokacja)} · Handel: ${umiejetnosc('Handel')}%</p>
     <h3>Kup</h3><table>`;
   for (const it of DATA.przedmioty) {
-    h += `<tr><td><b>${it.nazwa}</b><br><span class="small muted">${esc(it.opis)}</span></td>
+    h += `<tr><td><b>${it.ikona || ''} ${it.nazwa}</b> <span class="small muted">(${fmtKg(it.waga || 0)})</span><br><span class="small muted">${esc(it.opis)}</span></td>
       <td>${cenaKupna(it)} g</td>
       <td><button class="small" ${p.gamble < cenaKupna(it) ? 'disabled' : ''} onclick="kup('${it.id}')">Kup</button></td></tr>`;
   }
-  h += `</table><h3>Sprzedaj (test Handlu)</h3><table>`;
+  h += `</table><h3>Sprzedaj (test Handlu)</h3>
+    <p class="small muted">Obciążenie: ${fmtKg(obciazenie())} / ${fmtKg(udzwig())}${przeciazony() ? ' — ⚠ przeciążenie!' : ''}.
+    Założony sprzęt (broń, pancerz, plecak) sprzedasz dopiero po zdjęciu go na ekranie postaci.</p><table>`;
   const unikalne = [...new Set(p.ekwipunek)];
   if (!unikalne.length) h += '<tr><td class="muted">Plecak pusty.</td></tr>';
   for (const id of unikalne) {
@@ -1246,6 +1395,96 @@ function ekranHandlu() {
   h += `</table><button onclick="widok='gra';render()">Wróć</button></div>` + dziennikHTML();
   return h;
 }
+
+/* ---------- wizualizacja wyposażenia i plecaka ---------- */
+function sylwetkaHTML() {
+  const p = G.postac;
+  const bron = zalozonyPrzedmiot('bron'), pancerz = zalozonyPrzedmiot('pancerz');
+  const plecak = zalozonyPrzedmiot('plecak'), glowa = zalozonyPrzedmiot('glowa');
+  const akc = zalozonyPrzedmiot('akcesorium');
+  const kolorTorsu = pancerz ? (pancerz.id === 'kombinezon' ? '#b6e34d' : pancerz.pancerz >= 3 ? '#5b6e46' : '#77875a') : '#4a4234';
+  return `<div class="sylwetka" role="img" aria-label="Sylwetka postaci z założonym wyposażeniem">
+  <svg viewBox="0 0 200 300" xmlns="http://www.w3.org/2000/svg">
+    ${plecak ? '<rect x="118" y="86" width="42" height="86" rx="14" fill="#6b5320" stroke="#f5c542" stroke-width="2"/><rect x="126" y="100" width="26" height="30" rx="6" fill="#54400f"/>' : ''}
+    <circle cx="100" cy="42" r="26" fill="#c9a37e"/>
+    ${glowa ? '<rect x="78" y="34" width="44" height="30" rx="12" fill="#3a472c" stroke="#9fd356" stroke-width="2"/><circle cx="90" cy="44" r="6" fill="#121610"/><circle cx="110" cy="44" r="6" fill="#121610"/><rect x="92" y="54" width="16" height="12" rx="4" fill="#28331f"/>' : '<path d="M74 40 Q100 8 126 40 L126 30 Q100 12 74 30 Z" fill="#2c2c24"/>'}
+    <rect x="70" y="72" width="60" height="92" rx="16" fill="${kolorTorsu}" stroke="#121610" stroke-width="2"/>
+    ${pancerz && pancerz.pancerz ? `<rect x="78" y="84" width="44" height="52" rx="8" fill="none" stroke="#f5c542" stroke-width="2" stroke-dasharray="5 4"/><text x="100" y="116" text-anchor="middle" font-size="17" fill="#f5c542" font-weight="bold">🛡${pancerz.pancerz}</text>` : ''}
+    <path d="M70 82 L38 150 L52 158 L72 116 Z" fill="#8a6f4d"/>
+    <path d="M130 82 L164 138 L150 148 L128 116 Z" fill="#8a6f4d"/>
+    <rect x="74" y="164" width="22" height="96" rx="9" fill="#3d3a2e"/>
+    <rect x="104" y="164" width="22" height="96" rx="9" fill="#353227"/>
+    <rect x="68" y="258" width="32" height="14" rx="5" fill="#211d14"/>
+    <rect x="100" y="258" width="32" height="14" rx="5" fill="#211d14"/>
+    ${bron ? `<text x="168" y="150" font-size="30">${bron.ikona || '🔫'}</text>` : ''}
+    ${akc ? `<text x="8" y="168" font-size="24">${akc.ikona || '🔦'}</text>` : ''}
+    ${plecak ? '<text x="128" y="196" font-size="22">🎒</text>' : ''}
+  </svg>
+  <p class="small muted sylwetka-podpis">${esc(p.imie)}${bron ? ' · ' + esc(bron.nazwa) : ' · pięści'}${pancerz ? ' · ' + esc(pancerz.nazwa) : ''}${plecak ? ' · plecak na plecach' : ' · bez plecaka'}</p>
+  </div>`;
+}
+function slotHTML(slot) {
+  const it = zalozonyPrzedmiot(slot.id);
+  if (!it) return `<div class="slot pusty"><span class="slot-nazwa">${slot.ikona} ${slot.nazwa}</span>
+    <span class="slot-przedmiot muted">${slot.pusty}</span>
+    <span class="small muted">załóż z plecaka poniżej</span></div>`;
+  const szczegol = slot.id === 'bron' ? `${it.bron.obrazenia} obrażeń · ${it.bron.um}`
+    : slot.id === 'pancerz' ? (it.pancerz ? `pancerz ${it.pancerz}` : 'ochrona przed PN')
+    : slot.id === 'plecak' ? `udźwig +${UDZWIG_PLECAKA} kg`
+    : esc(it.opis);
+  return `<div class="slot zalozony"><span class="slot-nazwa">${slot.ikona} ${slot.nazwa}</span>
+    <span class="slot-przedmiot">${it.ikona || ''} ${esc(it.nazwa)}</span>
+    <span class="small muted">${szczegol} · ${fmtKg(it.waga || 0)}</span>
+    <button class="small" onclick="zdejmijPrzedmiot('${slot.id}')">Zdejmij</button></div>`;
+}
+function wyposazenieHTML() {
+  normalizujEkwipunek();
+  const lewe = SLOTY.filter(x => ['glowa', 'pancerz', 'akcesorium'].includes(x.id));
+  const prawe = SLOTY.filter(x => ['bron', 'plecak'].includes(x.id));
+  return `<div class="panel"><h3>🧍 Wyposażenie postaci</h3>
+    ${komunikatEkwipunku ? `<p class="komunikat-ekw">${esc(komunikatEkwipunku)}</p>` : ''}
+    <div class="wyposazenie">
+      <div class="sloty">${lewe.map(slotHTML).join('')}</div>
+      ${sylwetkaHTML()}
+      <div class="sloty">${prawe.map(slotHTML).join('')}
+        <div class="slot stat-slot"><span class="slot-nazwa">⚖ Obciążenie</span>
+          <span class="slot-przedmiot">${fmtKg(obciazenie())} / ${fmtKg(udzwig())}</span>
+          <span class="small muted">broń: ${esc(bronPostaci().nazwa)} (${bronPostaci().obrazenia}) · pancerz: ${pancerzPostaci()}</span></div>
+      </div>
+    </div></div>`;
+}
+function plecakHTML() {
+  normalizujEkwipunek();
+  const p = G.postac;
+  const obc = obciazenie(), udz = udzwig();
+  const proc = udz ? Math.min(100, obc / udz * 100) : 100;
+  const klasa = obc > udz ? 'over' : proc >= 85 ? 'warn' : 'ok';
+  let h = `<div class="panel"><h3>🎒 Plecak i ekwipunek</h3>
+    <div class="obciazenie"><div class="obciazenie-pasek ${klasa}"><i style="width:${proc}%"></i></div>
+    <p class="small ${obc > udz ? 'przeciazenie' : 'muted'}">Obciążenie: <b>${fmtKg(obc)} / ${fmtKg(udz)}</b>
+    ${p.zalozone.plecak ? `(z plecakiem +${UDZWIG_PLECAKA} kg)` : '(bez plecaka — załóż plecak, by udźwig wzrósł o ' + UDZWIG_PLECAKA + ' kg)'}
+    ${obc > udz ? ' — ⚠ PRZECIĄŻENIE: marsz wolniejszy o 2 km/h. Wyrzuć lub sprzedaj coś ciężkiego.' : ''}</p></div>`;
+  const unikalne = [...new Set(p.ekwipunek)];
+  if (!unikalne.length) return h + '<p class="muted">Plecak pusty — wszystko masz na sobie albo nic nie nosisz.</p></div>';
+  h += '<div class="plecak-siatka">';
+  for (const id of unikalne) {
+    const it = przedmiot(id); if (!it) continue;
+    const n = ilosc(id);
+    const akcje = [];
+    if (it.slot) akcje.push(`<button class="small primary" onclick="zalozPrzedmiot('${id}')">Załóż</button>`);
+    else akcje.push(`<button class="small primary" onclick="uzyjPrzedmiotu('${id}')">Użyj</button>`);
+    akcje.push(`<button class="small danger" onclick="wyrzucPrzedmiot('${id}')">Wyrzuć</button>`);
+    h += `<div class="kafelek">
+      <div class="kafelek-ikona">${it.ikona || '🎒'}${n > 1 ? `<span class="kafelek-ilosc">×${n}</span>` : ''}</div>
+      <b>${esc(it.nazwa)}</b>
+      <span class="small muted">${fmtKg((it.waga || 0) * n)}${n > 1 ? ` (${fmtKg(it.waga || 0)}/szt.)` : ''}${it.slot ? ' · slot: ' + esc((SLOTY.find(x => x.id === it.slot) || {}).nazwa || it.slot) : ''}</span>
+      <span class="small muted kafelek-opis">${esc(it.opis)}</span>
+      <div class="kafelek-akcje">${akcje.join('')}</div>
+    </div>`;
+  }
+  return h + '</div></div>';
+}
+
 function ekranPostaci() {
   const p = G.postac;
   let h = `<div class="panel"><h2>${esc(p.imie)}</h2>
@@ -1265,15 +1504,9 @@ function ekranPostaci() {
         <td><b>${v}%</b></td>
         <td>${p.punktyRozwoju >= koszt && v < 95 ? `<button class="small" onclick="rozwojUmiejetnosci('${u.nazwa}',${koszt})">+1% (${koszt} pkt)</button>` : ''}</td></tr>`;
     }).join('')}</table></div>`;
-  h += `<div class="panel"><h3>Ekwipunek</h3><table>`;
-  const unikalne = [...new Set(p.ekwipunek)];
-  if (!unikalne.length) h += '<tr><td class="muted">Pusto.</td></tr>';
-  for (const id of unikalne) {
-    const it = przedmiot(id); if (!it) continue;
-    h += `<tr><td><b>${it.nazwa}</b> ×${ilosc(id)}<br><span class="small muted">${esc(it.opis)}</span></td>
-      <td><button class="small" onclick="uzyjPrzedmiotu('${id}');widok='postac';render()">Użyj</button></td></tr>`;
-  }
-  h += `</table>
+  h += wyposazenieHTML();
+  h += plecakHTML();
+  h += `<div class="panel">
     <h3>Zapis gry</h3>
     <p class="small muted">Postać zapisuje się automatycznie na serwerze po każdej akcji. Dodatkowo możesz pobrać kopię zapasową JSON.</p>
     <button onclick="zapiszDoBazy(true)">Zapisz na serwerze teraz</button>
@@ -1553,6 +1786,7 @@ function ekranPaneluMG() {
         <p><b>Energia:</b> ${p.pe}/${p.peMax} PE · <b>Punkty Szczęścia:</b> ${p.psz} ·
            <b>Punkty rozwoju:</b> ${p.punktyRozwoju || 0}${p.choroba ? ' · <b>Choroba:</b> ' + esc(p.choroba) : ''}
            ${p.mutacje && p.mutacje.length ? ' · <b>Mutacje:</b> ' + p.mutacje.map(esc).join(', ') : ''}</p>
+        <p><b>Założone:</b> ${p.zalozone ? Object.values(p.zalozone).filter(Boolean).map(id => { const it = przedmiot(id); return esc(it ? it.nazwa : id); }).join(', ') || 'nic' : 'stary zapis (brak slotów)'}</p>
         <p><b>Ekwipunek:</b> ${[...new Set(p.ekwipunek || [])]
           .map(id => { const it = przedmiot(id); const n = (p.ekwipunek || []).filter(x => x === id).length;
             return esc(it ? it.nazwa : id) + (n > 1 ? ' ×' + n : ''); }).join(', ') || 'pusto'}</p>

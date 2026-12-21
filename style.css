@@ -94,3 +94,39 @@ button.kodeks-wpis span:first-child{font-weight:700;color:var(--accent)}
 .kodeks-czytanie p{margin:.85em 0}
 .kodeks-nawigacja{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-top:20px;
   border-top:1px solid var(--line);padding-top:14px}
+
+/* wyposażenie postaci i plecak */
+.komunikat-ekw{background:#2b2f1c;border:1px solid var(--accent);border-radius:10px;
+  padding:10px 12px;color:var(--ink)}
+.wyposazenie{display:grid;grid-template-columns:1fr auto 1fr;gap:10px;align-items:start}
+.sloty{display:flex;flex-direction:column;gap:8px}
+.slot{background:var(--bg2);border:1px solid var(--line);border-radius:10px;padding:9px 10px;
+  display:flex;flex-direction:column;gap:2px;min-height:76px}
+.slot.zalozony{border-color:var(--accent2)}
+.slot.pusty{border-style:dashed;opacity:.75}
+.slot-nazwa{font-size:.74rem;color:var(--muted);text-transform:uppercase;letter-spacing:.05em}
+.slot-przedmiot{font-weight:700;color:var(--accent)}
+.slot button{align-self:flex-start;margin:4px 0 0}
+.sylwetka{text-align:center;background:radial-gradient(220px 300px at 50% 40%,#2a351f,var(--bg2));
+  border:1px solid var(--line);border-radius:var(--radius);padding:8px 4px}
+.sylwetka svg{height:280px;max-width:38vw}
+.sylwetka-podpis{margin:2px 6px 4px}
+@media(max-width:560px){.wyposazenie{grid-template-columns:1fr 1fr}
+  .sylwetka{grid-column:1/-1;order:-1}.sylwetka svg{height:230px;max-width:60vw}}
+.obciazenie-pasek{height:14px;background:#0c0f0a;border:1px solid var(--line);
+  border-radius:99px;overflow:hidden}
+.obciazenie-pasek i{display:block;height:100%;transition:width .3s}
+.obciazenie-pasek.ok i{background:linear-gradient(90deg,var(--accent2),#6fae3f)}
+.obciazenie-pasek.warn i{background:linear-gradient(90deg,var(--accent),#d98a2b)}
+.obciazenie-pasek.over i{background:linear-gradient(90deg,var(--danger),#ff7a4d)}
+.przeciazenie{color:#ff9d7a;font-weight:700}
+.plecak-siatka{display:grid;grid-template-columns:repeat(auto-fill,minmax(158px,1fr));gap:10px;margin-top:10px}
+.kafelek{background:var(--bg2);border:1px solid var(--line);border-radius:12px;padding:10px;
+  display:flex;flex-direction:column;gap:3px}
+.kafelek:hover{border-color:var(--accent)}
+.kafelek-ikona{font-size:2rem;line-height:1.1;position:relative}
+.kafelek-ilosc{position:absolute;top:0;right:0;background:var(--accent);color:#1c1a08;
+  font-size:.8rem;font-weight:800;border-radius:99px;padding:1px 8px}
+.kafelek-opis{flex:1}
+.kafelek-akcje{display:flex;gap:4px;flex-wrap:wrap;margin-top:6px}
+.kafelek-akcje button{margin:0}
