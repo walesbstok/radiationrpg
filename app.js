@@ -1222,7 +1222,12 @@ function statystykiHTML() {
     <div class="stat"><span>Dzień / godz.</span><b>${G.dzien} · ${String(G.godzina).padStart(2,'0')}:00</b></div>
   </div>`;
 }
+let ostatniKluczWidoku = '';
 function render() {
+  const kluczWidoku = widok + ':' + (widok === 'tworzenie' && typeof tworzenie !== 'undefined' && tworzenie ? tworzenie.krok : '');
+  const zachowajScroll = kluczWidoku === ostatniKluczWidoku;
+  const scrollY = window.scrollY;
+  ostatniKluczWidoku = kluczWidoku;
   let html = hudHTML();
   if (widok === 'brak-serwera') {
     html += hero('Radiation', 'Postapokaliptyczna Polska, rok 2120. Mechanika SUZI, testy k100.', 'img/08_droga_przez_ruiny.jpg') +
@@ -1276,7 +1281,7 @@ function render() {
   $app.innerHTML = html;
   if (widok === 'karczma') { uruchomPollingKarczmy(); przewinKarczme(); }
   else zatrzymajPollingKarczmy();
-  window.scrollTo(0, 0);
+  window.scrollTo(0, zachowajScroll ? scrollY : 0);
 }
 function authSubmit(rejestracja) {
   const email = document.getElementById('auth-email').value.trim();
@@ -1289,8 +1294,8 @@ function ekranTworzenia() {
   let h = hero('Nowa postać', 'Tworzenie postaci krok po kroku (podręcznik, rozdz. 8).', 'img/11_postac_w_masce.jpg');
   if (t.krok === 1) {
     h += `<div class="panel"><h2>1. Imię i pochodzenie</h2>
-      <label>Imię postaci<input id="tw-imie" value="${esc(t.imie)}" placeholder="np. Marek „Sokół” Zieliński"></label>
-      <label>Pochodzenie<select id="tw-poch" onchange="tworzenie.pochodzenie=this.value;render()">
+      <label>Imię postaci<input id="tw-imie" value="${esc(t.imie)}" placeholder="np. Marek „Sokół” Zieliński" oninput="tworzenie.imie=this.value"></label>
+      <label>Pochodzenie<select id="tw-poch" onchange="tworzenie.imie=document.getElementById('tw-imie').value;tworzenie.pochodzenie=this.value;render()">
       ${DATA.pochodzenia.map(p => `<option value="${p.id}" ${t.pochodzenie === p.id ? 'selected' : ''}>${p.nazwa}</option>`).join('')}
       </select></label>
       <p class="muted">${esc(DATA.pochodzenia.find(p => p.id === t.pochodzenie).specjalna)}</p>
@@ -1570,15 +1575,19 @@ function ekranPostaci() {
       `<div class="stat"><span>${c.kod} ${c.nazwa}</span><b>${p.cechy[c.kod]}</b></div>`).join('')}</div>
     <p class="small muted">Broń: ${esc(bronPostaci().nazwa)} (${bronPostaci().obrazenia}) · pancerz: ${pancerzPostaci()} ·
     amunicja: ${ilosc('amunicja')} · punkty rozwoju: ${p.punktyRozwoju}</p></div>`;
+  const najlepsze = [...DATA.umiejetnosci].map(u => ({ nazwa: u.nazwa, v: umiejetnosc(u.nazwa) }))
+    .sort((a, b) => b.v - a.v).slice(0, 5);
   h += `<div class="panel"><h3>Umiejętności SUZI</h3>
-    ${p.punktyRozwoju > 0 ? '<p class="small">Masz punkty rozwoju — kliknij +1% przy umiejętności (koszt wg podręcznika 8.12).</p>' : ''}
-    <table>${DATA.umiejetnosci.map(u => {
+    <p class="small muted">Najlepsze: ${najlepsze.map(u => `${esc(u.nazwa)} <b>${u.v}%</b>`).join(' · ')}</p>
+    ${p.punktyRozwoju > 0 ? '<p class="small">Masz punkty rozwoju — rozwiń listę i kliknij +1% przy umiejętności (koszt wg podręcznika 8.12).</p>' : ''}
+    <details class="zwijane" ${p.punktyRozwoju > 0 ? 'open' : ''}><summary>Wszystkie umiejętności (${DATA.umiejetnosci.length})</summary>
+    <table>${[...DATA.umiejetnosci].sort((a, b) => umiejetnosc(b.nazwa) - umiejetnosc(a.nazwa)).map(u => {
       const v = umiejetnosc(u.nazwa);
       const koszt = v <= 40 ? 1 : v <= 60 ? 2 : v <= 80 ? 3 : 5;
       return `<tr><td>${u.nazwa}${u.spec ? ' *' : ''} <span class="muted small">(${u.cecha})</span></td>
         <td><b>${v}%</b></td>
         <td>${p.punktyRozwoju >= koszt && v < 95 ? `<button class="small" onclick="rozwojUmiejetnosci('${u.nazwa}',${koszt})">+1% (${koszt} pkt)</button>` : ''}</td></tr>`;
-    }).join('')}</table></div>`;
+    }).join('')}</table></details></div>`;
   h += wyposazenieHTML();
   h += plecakHTML();
   h += `<div class="panel">

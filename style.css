@@ -72,6 +72,8 @@ th{color:var(--muted);font-weight:600}
 .tag{display:inline-block;background:var(--panel2);border:1px solid var(--line);border-radius:99px;
   padding:3px 11px;margin:2px;font-size:.88rem}
 .kbd{font-family:ui-monospace,monospace;background:var(--panel2);padding:1px 6px;border-radius:6px}
+details.zwijane summary{cursor:pointer;font-weight:700;padding:12px 4px;min-height:48px}
+details.zwijane summary:hover{color:var(--accent)}
 footer{color:var(--muted);font-size:.88rem;margin-top:24px;text-align:center}
 .roll{display:inline-block;background:var(--panel2);border:1px solid var(--accent);color:var(--accent);
   border-radius:8px;padding:1px 8px;font-weight:700}
