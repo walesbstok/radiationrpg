@@ -2227,6 +2227,6 @@ async function karczmaUsunWiadomosc(id) {
 
 /* ---------- start ---------- */
 if ('serviceWorker' in navigator) {
-  navigator.serviceWorker.register('sw.js').catch(() => {});
+  navigator.serviceWorker.register('sw.js?v=17').then(r=>r.update()).catch(()=>{}).catch(() => {});
 }
 inicjujSupabase();
