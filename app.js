@@ -45,6 +45,8 @@ let karczmaRozwinietaId = null; // wiadomość z rozwiniętymi opcjami MG (jedna
 let karczmaKwotaXP = ''; // wpisana własna kwota XP — polling jej nie kasuje
 let biblioteka = { kategoria: null, wpisId: null, szukaj: '' }; // Kodeks: wybrana kategoria/wpis, fraza
 let komunikatEkwipunku = ''; // widoczny komunikat po akcji na ekwipunku (ekran postaci)
+let wynikiAkcji = []; // wpisy dziennika z ostatniej akcji — do popupu
+let popupCicho = 0; // >0: log nie zbiera popupu (wczytywanie/tworzenie postaci)
 let zapisWToku = false, zapisZaplanowany = null, ostatniZapis = '';
 
 function nowyStan() {
@@ -91,6 +93,23 @@ function wczytajLokalnie() {
 function log(tekst, klasa) {
   G.dziennik.unshift({ dzien: G.dzien, tekst, klasa: klasa || '' });
   G.dziennik = G.dziennik.slice(0, 120);
+  if (!popupCicho) wynikiAkcji.push({ tekst, klasa: klasa || '' });
+}
+function zamknijPopup() {
+  const el = document.getElementById('popup-wynik');
+  if (el) el.remove();
+}
+function popupHTML() {
+  if (!wynikiAkcji.length) return '';
+  if (!['gra','podroz','handel','walka','postac','koniec'].includes(widok)) { wynikiAkcji = []; return ''; }
+  const wpisy = wynikiAkcji; wynikiAkcji = [];
+  return `<div class="popup-tlo" id="popup-wynik" onclick="if(event.target===this)zamknijPopup()">
+    <div class="popup" role="dialog" aria-modal="true" aria-label="Wynik akcji">
+      <h3>📓 Wynik akcji</h3>
+      <div class="log">${wpisy.map(w => `<p class="${w.klasa}">${w.tekst}</p>`).join('')}</div>
+      <button class="primary" onclick="zamknijPopup()">OK</button>
+      <button onclick="zamknijPopup();widok='dziennik';render()">Otwórz dziennik</button>
+    </div></div>`;
 }
 
 /* ---------- postać: wartości pochodne (podręcznik 7–8) ---------- */
@@ -1172,7 +1191,7 @@ function aktywnaZakladka() {
   if (['gra','podroz','handel','walka','koniec','tworzenie'].includes(widok)) return 'gra';
   if (widok === 'postac') return 'postac';
   if (widok === 'karczma') return 'karczma';
-  if (widok === 'biblioteka') return 'kodeks';
+  if (widok === 'dziennik') return 'dziennik';
   return 'wiecej';
 }
 function bottomNavHTML() {
@@ -1182,7 +1201,7 @@ function bottomNavHTML() {
     ['gra', '☢', 'Gra', maPostac ? "widok=walka?'walka':(G.postac.pz<=0?'koniec':'gra');render()" : "widok='postacie';render()"],
     ['postac', '🎒', 'Postać', maPostac ? "widok='postac';render()" : "widok='postacie';render()"],
     ['karczma', '🍺', 'Karczma', 'otworzKarczme()'],
-    ['kodeks', '📚', 'Kodeks', 'otworzBiblioteke()'],
+    ['dziennik', '📓', 'Dziennik', maPostac ? "widok='dziennik';render()" : "widok='postacie';render()"],
     ['wiecej', '☰', 'Więcej', "widok='wiecej';render()"]
   ];
   const aktywna = aktywnaZakladka();
@@ -1197,6 +1216,7 @@ function ekranWiecej() {
     Status zapisu: <span id="status-zapisu">${esc(ostatniZapis || '—')}</span></p>
     <div class="wiecej-lista">`;
   if (czyAdmin) h += `<button onclick="otworzPanelMG()">☢ Panel Mistrza Gry</button>`;
+  h += `<button onclick="otworzBiblioteke()">📚 Kodeks</button>`;
   h += `<button onclick="widok='postacie';render()">👥 Moje postacie (${postacieKonta.length}/3)</button>`;
   if (G && G.postac) h += `<button onclick="zapiszDoBazy(true)">💾 Zapisz postać na serwerze</button>`;
   h += `<button class="danger" onclick="wyloguj()">🚪 Wyloguj się</button>
@@ -1204,9 +1224,14 @@ function ekranWiecej() {
   return h;
 }
 function dziennikHTML() {
-  return `<div class="panel"><h3>Dziennik</h3><div class="log">${
-    G.dziennik.map(w => `<p class="${w.klasa}"><span class="muted">[dzień ${w.dzien}]</span> ${w.tekst}</p>`).join('')
+  return `<div class="panel"><h3>📓 Dziennik aktywności</h3><div class="log">${
+    G.dziennik.length ? G.dziennik.map(w => `<p class="${w.klasa}"><span class="muted">[dzień ${w.dzien}]</span> ${w.tekst}</p>`).join('')
+      : '<p class="muted">Jeszcze nic tu nie ma. Wykonaj pierwszą akcję w zakładce Gra.</p>'
   }</div></div>`;
+}
+function ekranDziennika() {
+  if (!G || !G.postac) return `<div class="panel"><h2>📓 Dziennik aktywności</h2><p class="muted">Wybierz najpierw postać.</p><button class="primary" onclick="widok='postacie';render()">Moje postacie</button></div>`;
+  return dziennikHTML();
 }
 function statystykiHTML() {
   const p = G.postac;
@@ -1228,6 +1253,7 @@ function render() {
   const zachowajScroll = kluczWidoku === ostatniKluczWidoku;
   const scrollY = window.scrollY;
   ostatniKluczWidoku = kluczWidoku;
+  if (['postacie','tworzenie','logowanie','rejestracja','brak-serwera'].includes(widok)) wynikiAkcji = [];
   let html = hudHTML();
   if (widok === 'brak-serwera') {
     html += hero('Radiation', 'Postapokaliptyczna Polska, rok 2120. Mechanika SUZI, testy k100.', 'img/08_droga_przez_ruiny.jpg') +
@@ -1275,10 +1301,11 @@ function render() {
   else if (widok === 'panel-mg') html += ekranPaneluMG();
   else if (widok === 'karczma') html += ekranKarczmy();
   else if (widok === 'biblioteka') html += ekranBiblioteki();
+  else if (widok === 'dziennik') html += ekranDziennika();
   else if (widok === 'wiecej') html += ekranWiecej();
   html += '<footer>Radiation — gra fanowska na podstawie podręcznika gry. Mechanika SUZI, testy k100.</footer>';
   html += bottomNavHTML();
-  $app.innerHTML = html;
+  $app.innerHTML = html + popupHTML();
   if (widok === 'karczma') { uruchomPollingKarczmy(); przewinKarczme(); }
   else zatrzymajPollingKarczmy();
   window.scrollTo(0, zachowajScroll ? scrollY : 0);
@@ -1409,7 +1436,6 @@ function ekranGry() {
     ${akcja('🌙','Sen','regeneracja do rana','sen()')}
     ${akcja('☢️','Poza mury','ryzyko i łupy','zdarzenieLosowe(false);zapisz();render()')}
   </div></div>`;
-  h += dziennikHTML();
   return h;
 }
 function ekranPodrozy() {
@@ -1427,7 +1453,7 @@ function ekranPodrozy() {
       <span class="small muted">${km} km · ${godz} h · ${godz * 10} PE</span></div>
       <button class="primary" onclick="podroz('${loc.id}')">Idź →</button></div>`;
   }
-  h += `</div><button onclick="widok='gra';render()">← Wróć</button></div>` + dziennikHTML();
+  h += `</div><button onclick="widok='gra';render()">← Wróć</button></div>`;
   return h;
 }
 function ekranHandlu() {
@@ -1454,7 +1480,7 @@ function ekranHandlu() {
       <span class="small muted">${esc(it.opis)}</span></div>
       <button onclick="sprzedaj('${id}')">Sprzedaj 1</button></div>`;
   }
-  h += `</div><button onclick="widok='gra';render()">← Wróć</button></div>` + dziennikHTML();
+  h += `</div><button onclick="widok='gra';render()">← Wróć</button></div>`;
   return h;
 }
 /* ---------- wizualizacja wyposażenia i plecaka ---------- */
@@ -1598,7 +1624,6 @@ function ekranPostaci() {
     <label class="btn">Wczytaj kopię JSON<input type="file" accept=".json,application/json" style="display:none"
       onchange="if(this.files[0])importujZapis(this.files[0])"></label>
     <p><button class="primary" onclick="widok='gra';render()">Wróć do gry</button></p></div>`;
-  h += dziennikHTML();
   return h;
 }
 function rozwojUmiejetnosci(nazwa, koszt) {
@@ -1628,7 +1653,6 @@ function ekranWalki() {
       <button onclick="ucieczka()">🏃 Uciekaj</button>
     </div>
     <p class="small muted">Ucieczka: test Kondycji.</p></div>`;
-  h += dziennikHTML();
   return h;
 }
 function ekranKonca() {
@@ -1645,7 +1669,7 @@ function ekranKonca() {
     </table>
     <p class="muted">Śmierć w Radiation jest nieodwołalna. Usuń postać z listy albo utwórz nową (max 3 na konto).</p>
     <button class="primary" onclick="widok='postacie';render()">Moje postacie</button>
-    <button onclick="eksportujZapis()">Pobierz zapis JSON</button></div>` + dziennikHTML();
+    <button onclick="eksportujZapis()">Pobierz zapis JSON</button></div>`;
 }
 
 /* ---------- panel administratora / Mistrza Gry ---------- */

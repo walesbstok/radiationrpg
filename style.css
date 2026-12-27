@@ -316,3 +316,11 @@ input,select,textarea{max-width:100%}
 button.karczma-plus{margin:0;min-width:44px;min-height:44px;padding:0;border-radius:99px;
   font-size:1.35rem;font-weight:800;line-height:1;background:var(--panel2);color:var(--accent2)}
 button.karczma-plus.otwarty{background:var(--accent-bg);color:#2a2005}
+
+/* Popup wyniku akcji + dziennik aktywności */
+.popup-tlo{position:fixed;inset:0;background:rgba(30,25,15,.55);z-index:60;display:flex;align-items:flex-end;justify-content:center;padding:12px}
+.popup{background:var(--panel);color:var(--ink);border-radius:18px;padding:18px;width:100%;max-width:480px;max-height:82vh;overflow:auto;box-shadow:0 12px 40px rgba(0,0,0,.35);animation:popup-wjazd .18s ease-out}
+.popup h3{margin-top:0}
+.popup button{width:100%;margin-top:8px;min-height:48px}
+@keyframes popup-wjazd{from{transform:translateY(24px);opacity:0}to{transform:none;opacity:1}}
+@media(min-width:640px){.popup-tlo{align-items:center}}
