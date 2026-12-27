@@ -324,3 +324,28 @@ button.karczma-plus.otwarty{background:var(--accent-bg);color:#2a2005}
 .popup button{width:100%;margin-top:8px;min-height:48px}
 @keyframes popup-wjazd{from{transform:translateY(24px);opacity:0}to{transform:none;opacity:1}}
 @media(min-width:640px){.popup-tlo{align-items:center}}
+
+/* ---------- style graficzne do wyboru w profilu ---------- */
+.wybor-stylu{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.wybor-stylu button{flex-direction:column;align-items:flex-start;text-align:left;min-height:72px;margin:0}
+.wybor-stylu small{color:var(--muted);font-weight:400}
+.wybor-stylu button.primary small{color:inherit}
+/* A. Terminal SUZI */
+body[data-styl="a"]{--bg:#0a120a;--bg2:#0e1a0c;--panel:#0e1a0c;--panel2:#12240f;--ink:#c9ffc2;--muted:#7fb877;--accent:#ffb02e;--accent-bg:#57e85a;--accent2:#57e85a;--danger:#ff5347;--line:#2a4a2a;--radius:4px;--city1:#12240f;--city2:#0a120a;--shadow:none;
+  background:#0a120a;font-family:ui-monospace,Menlo,Consolas,monospace}
+body[data-styl="a"] .hud,body[data-styl="a"] .bottomnav{background:rgba(10,18,10,.97)}
+body[data-styl="a"] input,body[data-styl="a"] select,body[data-styl="a"] textarea{background:#0a120a}
+body[data-styl="a"] button.primary{color:#0a120a;border-color:#57e85a}
+/* B. Rdza i papier */
+body[data-styl="b"]{--bg:#e9dfc9;--bg2:#ded0ae;--panel:#fff8e7;--panel2:#f3e9cf;--ink:#33291a;--muted:#77694e;--accent:#8a4b1f;--accent-bg:#e8a33d;--accent2:#8a4b1f;--danger:#b23a1d;--line:#cbbd97;--radius:6px;--city1:#6b5a3e;--city2:#453a26;--shadow:0 3px 8px rgba(60,45,20,.25);
+  background:linear-gradient(180deg,#efe4c8,#e9dfc9 320px)}
+body[data-styl="b"] .panel{transform:rotate(-.15deg)}
+body[data-styl="b"] h1,body[data-styl="b"] h2,body[data-styl="b"] .citycard .city{font-family:Georgia,serif}
+/* C. Filmowy */
+body[data-styl="c"]{--bg:#0b0e12;--bg2:#11161c;--panel:#161c23;--panel2:#1d242e;--ink:#eef2f5;--muted:#93a1ad;--accent:#f5c542;--accent-bg:#f5c542;--accent2:#f5c542;--danger:#ff6b5e;--line:#2a333f;--radius:18px;--city1:#1d242e;--city2:#0b0e12;--shadow:0 8px 24px rgba(0,0,0,.45);
+  background:#0b0e12}
+body[data-styl="c"] .hud,body[data-styl="c"] .bottomnav{background:rgba(11,14,18,.94)}
+body[data-styl="c"] input,body[data-styl="c"] select,body[data-styl="c"] textarea{background:#11161c}
+body[data-styl="c"] .citycard{min-height:220px;display:flex;flex-direction:column;justify-content:flex-end}
+body[data-styl="c"] button.primary{color:#221a05;border-color:#f5c542}
+/* D. Jasny karciany — wartości domyślne z :root */

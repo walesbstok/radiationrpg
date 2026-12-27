@@ -47,6 +47,21 @@ let biblioteka = { kategoria: null, wpisId: null, szukaj: '' }; // Kodeks: wybra
 let komunikatEkwipunku = ''; // widoczny komunikat po akcji na ekwipunku (ekran postaci)
 let wynikiAkcji = []; // wpisy dziennika z ostatniej akcji — do popupu
 let popupCicho = 0; // >0: log nie zbiera popupu (wczytywanie/tworzenie postaci)
+const STYLE_GRAFICZNE = [
+  ['a', 'A. Terminal SUZI', 'Ciemny terminal Providera: zieleń i bursztyn.'],
+  ['b', 'B. Rdza i papier', 'Kartki, stemple i stalowy HUD.'],
+  ['c', 'C. Filmowy', 'Czerń, szkło i złoto, duża grafika miasta.'],
+  ['d', 'D. Jasny karciany', 'Jasne karty, najbardziej czytelny w dzień.']
+];
+let stylGraficzny = 'd';
+try { stylGraficzny = localStorage.getItem('radiation_styl') || 'd'; } catch (e) {}
+function zastosujStyl() { document.body.dataset.styl = stylGraficzny; }
+function ustawStyl(id) {
+  stylGraficzny = id;
+  try { localStorage.setItem('radiation_styl', id); } catch (e) {}
+  zastosujStyl(); render();
+}
+zastosujStyl();
 let zapisWToku = false, zapisZaplanowany = null, ostatniZapis = '';
 
 function nowyStan() {
@@ -1211,7 +1226,13 @@ function bottomNavHTML() {
   }</div></nav>`;
 }
 function ekranWiecej() {
-  let h = `<div class="panel"><h2>☰ Więcej</h2>
+  let h = `<div class="panel"><h2>👤 Profil gracza</h2>
+    <h3>Styl graficzny</h3>
+    <div class="wybor-stylu">${STYLE_GRAFICZNE.map(([id, nazwa, opis]) =>
+      `<button class="${stylGraficzny === id ? 'primary' : ''}" onclick="ustawStyl('${id}')" aria-pressed="${stylGraficzny === id}"><b>${nazwa}</b><small>${opis}</small></button>`).join('')}
+    </div>
+    <p class="small muted">Wybór zapisuje się na tym urządzeniu i działa od razu.</p></div>`;
+  h += `<div class="panel"><h2>☰ Więcej</h2>
     <p class="muted">Konto: <b>${esc(uzytkownik.email)}</b><br>
     Status zapisu: <span id="status-zapisu">${esc(ostatniZapis || '—')}</span></p>
     <div class="wiecej-lista">`;
