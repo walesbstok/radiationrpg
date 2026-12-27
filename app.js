@@ -1174,6 +1174,12 @@ function ekranBiblioteki() {
 }
 
 /* ---------- renderowanie ekranów ---------- */
+function slugPL(t) {
+  return (t||'').toLowerCase().replace(/ą/g,'a').replace(/ć/g,'c').replace(/ę/g,'e')
+    .replace(/ł/g,'l').replace(/ń/g,'n').replace(/ó/g,'o').replace(/ś/g,'s')
+    .replace(/ź/g,'z').replace(/ż/g,'z').replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'');
+}
+function grafika(klucz) { return (window.RADIATION_IMG||{})[klucz] || ''; }
 function hero(tytul, podtytul, img) {
   return `<div class="hero"><img src="${(window.RADIATION_IMG||{})[img||'img/07_ruiny_miasta.jpg']||img||'img/07_ruiny_miasta.jpg'}" alt="">
     <div class="cap"><h1>${tytul}</h1><p class="muted">${podtytul}</p></div></div>`;
@@ -1370,6 +1376,7 @@ function ekranTworzenia() {
       ${Object.keys(DATA.profesje).map(p => `<option ${t.profesja === p ? 'selected' : ''}>${p}</option>`).join('')}</select></label>
       <label>Pakiet<select onchange="tworzenie.pakiet=this.value;render()">
       ${pakiety.map(p => `<option ${t.pakiet === p ? 'selected' : ''}>${p}</option>`).join('')}</select></label>
+      ${grafika('gen/profesja-' + slugPL(t.profesja) + '.jpg') ? `<img class="profesja-img" src="${grafika('gen/profesja-' + slugPL(t.profesja) + '.jpg')}" alt="${esc(t.profesja)}">` : ''}
       <p>Umiejętności pakietu (+25%): ${pak.um.length ? pak.um.map(u => `<span class="tag">${u} ${umiejetnoscKreatora(u)}%</span>`).join('') : 'brak — za to +50 wolnych punktów'}</p>
       <p class="muted">Bajer: ${esc(pak.bajer)}</p>
       <button class="primary" onclick="tworzenie.krok=4;render()">Dalej: wolne umiejętności</button>
@@ -1429,7 +1436,8 @@ function zmienBonus(nazwa, delta) {
 
 function ekranGry() {
   const p = G.postac; const loc = lokacja(G.lokacja);
-  let h = `<div class="citycard">
+  const miastoImg = grafika('gen/miasto-' + loc.id + '.jpg');
+  let h = `<div class="citycard"${miastoImg ? ` style="background-image:linear-gradient(180deg,rgba(20,26,16,.25),rgba(20,26,16,.88)),url(${miastoImg});background-size:cover;background-position:center"` : ''}>
     <div class="loc">Dzień ${G.dzien} · ${String(G.godzina).padStart(2,'0')}:00 · pogoda: ${esc(G.pogoda)}</div>
     <div class="city">${esc(loc.nazwa)}</div>
     <p>${esc(loc.opis)}</p>
@@ -1658,7 +1666,7 @@ function rozwojUmiejetnosci(nazwa, koszt) {
 function ekranWalki() {
   const p = G.postac; const s = walka.stwor; const bron = bronPostaci();
   let h = `<div class="panel wrog-karta"><h2>⚔️ Walka — runda ${walka.runda}</h2>
-    ${s.img ? `<img class="loc" src="${(window.RADIATION_IMG||{})[s.img]||s.img}" alt="${esc(s.nazwa)}">` : ''}
+    ${(() => { const src = grafika('gen/bestia-' + slugPL(s.nazwa) + '.jpg') || (s.img ? ((window.RADIATION_IMG||{})[s.img]||s.img) : ''); return src ? `<img class="loc" src="${src}" alt="${esc(s.nazwa)}">` : ''; })()}
     <h3>${esc(s.nazwa)} <span class="muted small">(zagrożenie ${s.zagr}/10)</span></h3>
     <p>${esc(s.opis)}</p>
     <div class="wrog-pz">❤️ ${Math.max(0, s.pz)}/${s.pzMax} PŻ</div>

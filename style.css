@@ -372,3 +372,5 @@ body[data-styl="c"] button.primary{color:#221a05;border-color:#f5c542}
 .karczma-kompozytor textarea{margin-bottom:4px}
 .karczma-wyslij{width:100%;min-height:52px;font-size:1.05rem}
 @media(max-width:480px){.karczma-wiadomosc{margin-right:8px}.karczma-wiadomosc.wlasna{margin-left:8px}}
+.profesja-img{width:100%;max-height:320px;object-fit:cover;object-position:top;border-radius:var(--radius);border:1px solid var(--line);margin:8px 0}
+.citycard{min-height:190px;display:flex;flex-direction:column;justify-content:flex-end;text-shadow:0 1px 6px rgba(0,0,0,.55)}
