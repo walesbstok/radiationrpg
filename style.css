@@ -349,3 +349,26 @@ body[data-styl="c"] input,body[data-styl="c"] select,body[data-styl="c"] textare
 body[data-styl="c"] .citycard{min-height:220px;display:flex;flex-direction:column;justify-content:flex-end}
 body[data-styl="c"] button.primary{color:#221a05;border-color:#f5c542}
 /* D. Jasny karciany — wartości domyślne z :root */
+
+/* ---------- karczma: przejrzysty układ czatu ---------- */
+.karczma-naglowek-strony{display:flex;gap:12px;align-items:center;margin:4px 0 10px}
+.karczma-naglowek-strony h2{margin:0}
+.karczma-naglowek-strony p{margin:2px 0 0}
+.karczma-ikona{font-size:2rem;line-height:1}
+.karczma-panel{padding:12px}
+.karczma-jako{margin:0 0 6px;color:var(--muted)}
+.karczma-legenda{margin:6px 0}
+.karczma-legenda summary{cursor:pointer;font-weight:700;min-height:44px;display:flex;align-items:center}
+.karczma-lista{background:transparent;border:none;padding:4px 2px;max-height:52vh}
+.karczma-wiadomosc{display:flex;gap:8px;align-items:flex-start;background:none;border:none;box-shadow:none;padding:0;margin:0 32px 12px 0}
+.karczma-wiadomosc.wlasna{flex-direction:row-reverse;margin:0 0 12px 32px;background:none;border:none}
+.karczma-avatar{flex:none;width:36px;height:36px;border-radius:50%;background:linear-gradient(145deg,var(--city1),var(--city2));color:#fff;font-weight:800;display:flex;align-items:center;justify-content:center}
+.karczma-wiadomosc.wlasna .karczma-avatar{background:linear-gradient(145deg,#d9a51f,#8a6108)}
+.karczma-dymek{background:var(--panel);border:1px solid var(--line);border-radius:16px;border-bottom-left-radius:4px;padding:8px 12px;box-shadow:var(--shadow);min-width:0;flex:1}
+.karczma-wiadomosc.wlasna .karczma-dymek{background:var(--panel2);border-bottom-left-radius:16px;border-bottom-right-radius:4px}
+.karczma-naglowek{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.karczma-czas{font-size:.78rem;color:var(--muted)}
+.karczma-kompozytor{position:sticky;bottom:76px;background:var(--panel);border-top:1px solid var(--line);padding-top:8px;margin-top:8px}
+.karczma-kompozytor textarea{margin-bottom:4px}
+.karczma-wyslij{width:100%;min-height:52px;font-size:1.05rem}
+@media(max-width:480px){.karczma-wiadomosc{margin-right:8px}.karczma-wiadomosc.wlasna{margin-left:8px}}
